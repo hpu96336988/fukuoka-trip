@@ -1,0 +1,84 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    background-color: #f7f9fb;
+    color: #424041;
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior-y: none;
+  }
+
+  body {
+    font-family:
+      'Noto Sans TC',
+      'Noto Sans JP',
+      -apple-system,
+      BlinkMacSystemFont,
+      'Segoe UI',
+      sans-serif;
+  }
+}
+
+@layer utilities {
+  /* Safe area helpers that never clobber base spacing */
+  .pb-safe {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  .pt-safe {
+    padding-top: env(safe-area-inset-top, 0px);
+  }
+
+  .pt-safe-3 {
+    padding-top: calc(0.75rem + env(safe-area-inset-top, 0px));
+  }
+
+  .pt-safe-6 {
+    padding-top: calc(1.5rem + env(safe-area-inset-top, 0px));
+  }
+
+  .top-safe-3 {
+    top: calc(0.75rem + env(safe-area-inset-top, 0px));
+  }
+
+  .pb-sheet-safe {
+    padding-bottom: calc(1.75rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  .pb-nav-safe {
+    padding-bottom: calc(6rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  /* Dynamic viewport height for MapTab accounting for BottomNav + safe-area */
+  .h-map-safe {
+    height: calc(100vh - 4rem);
+    height: calc(100dvh - 4rem - env(safe-area-inset-bottom, 0px));
+  }
+}
+
+/* Subtle custom scrollbars for horizontal pill bars */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Map pin visual guideline: 2px solid #FFFFFF + soft drop shadow */
+.map-pin-shell {
+  border: 2px solid #ffffff;
+  filter: drop-shadow(0 3px 6px rgba(66, 64, 65, 0.28));
+  transition: transform 0.16s ease, box-shadow 0.16s ease;
+}
+
+.map-pin-shell:hover,
+.map-pin-shell[data-selected='true'] {
+  transform: scale(1.14) translateY(-2px);
+}
