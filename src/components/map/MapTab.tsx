@@ -25,6 +25,7 @@ import {
   Navigation,
   Pencil,
   Plus,
+  Radio,
   Search,
   Settings,
   ShoppingBag,
@@ -48,9 +49,16 @@ import {
   type ItineraryItem,
   type Place,
   type PlaceCategory,
+  type TripMember,
 } from '../../types';
 import { ImportPlacesModal } from './ImportPlacesModal';
 import { ItineraryFormModal } from './ItineraryFormModal';
+import {
+  distanceMeters,
+  formatDistance,
+  formatRelativeTime,
+  LocationShareModal,
+} from './LocationShareModal';
 import { PlaceFormModal } from './PlaceFormModal';
 import { PlacesSearchBox, type PreviewPlaceData } from './PlacesSearchBox';
 import { WeatherWidget } from './WeatherWidget';
@@ -153,7 +161,7 @@ function MapController({
 }
 
 export function MapTab() {
-  const { user, members } = useAuth();
+  const { user, members, updateMyLocation, clearMyLocation } = useAuth();
   const { confirm, showToast, openSettings } = useUi();
 
   const {
@@ -198,6 +206,16 @@ export function MapTab() {
     editId?: string;
   }>({ open: false });
   const [importModalOpen, setImportModalOpen] = useState(false);
+  const [locationModalOpen, setLocationModalOpen] = useState(false);
+  const [selectedMemberUid, setSelectedMemberUid] = useState<string | null>(null);
+  const [isLiveSharing, setIsLiveSharing] = useState(false);
+  const [isCheckingIn, setIsCheckingIn] = useState(false);
+  const [statusDraft, setStatusDraft] = useState('');
+  const lastLiveWriteRef = useRef<{ lat: number; lng: number; ts: number } | null>(null);
+  const statusDraftRef = useRef(statusDraft);
+  useEffect(() => {
+    statusDraftRef.current = statusDraft;
+  }, [statusDraft]);
   const [focusTarget, setFocusTarget] = useState<{
     lat: number;
     lng: number;
@@ -286,9 +304,135 @@ export function MapTab() {
 
   const selectedPlace = selectedPlaceId ? placeById.get(selectedPlaceId) ?? null : null;
 
+  const membersWithLocation = useMemo(
+    () =>
+      members
+        .filter((m) => Boolean(m.location))
+        .sort((a, b) => (b.location?.updatedAt ?? 0) - (a.location?.updatedAt ?? 0)),
+    [members]
+  );
+
+  const selectedMember = selectedMemberUid
+    ? membersWithLocation.find((m) => m.uid === selectedMemberUid) ?? null
+    : null;
+
+  const myLocation = useMemo(
+    () => membersWithLocation.find((m) => m.uid === user?.uid)?.location ?? null,
+    [membersWithLocation, user?.uid]
+  );
+
+  // Live GPS watcher (throttled to >= 15s OR >= 15m movement to preserve battery & Firestore quota)
+  useEffect(() => {
+    if (!isLiveSharing) return;
+    if (!navigator.geolocation) {
+      showToast({ message: '此裝置不支援 GPS 定位', tone: 'error' });
+      setIsLiveSharing(false);
+      return;
+    }
+
+    const watchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        const lat = Number(pos.coords.latitude.toFixed(6));
+        const lng = Number(pos.coords.longitude.toFixed(6));
+        const now = Date.now();
+        const prev = lastLiveWriteRef.current;
+        if (prev) {
+          const elapsed = now - prev.ts;
+          const moved = distanceMeters(prev.lat, prev.lng, lat, lng);
+          if (elapsed < 15000 && moved < 15) return;
+        }
+        lastLiveWriteRef.current = { lat, lng, ts: now };
+        void updateMyLocation({
+          lat,
+          lng,
+          accuracy: Math.round(pos.coords.accuracy),
+          statusText: statusDraftRef.current.trim() || undefined,
+          isLive: true,
+          updatedAt: now,
+        });
+      },
+      () => {
+        showToast({ message: '無法讀取即時定位，請檢查瀏覽器定位權限', tone: 'error' });
+        setIsLiveSharing(false);
+      },
+      { enableHighAccuracy: true, maximumAge: 10000, timeout: 15000 }
+    );
+
+    return () => {
+      navigator.geolocation.clearWatch(watchId);
+    };
+  }, [isLiveSharing, updateMyLocation, showToast]);
+
+  const handleToggleLiveSharing = () => {
+    if (isLiveSharing) {
+      setIsLiveSharing(false);
+      lastLiveWriteRef.current = null;
+      if (myLocation) {
+        void updateMyLocation({
+          ...myLocation,
+          isLive: false,
+          updatedAt: Date.now(),
+        });
+      }
+      showToast({ message: '已暫停即時位置更新（保留最後打卡點）', tone: 'info' });
+    } else {
+      lastLiveWriteRef.current = null;
+      setIsLiveSharing(true);
+      showToast({ message: '已開啟即時位置分享', tone: 'success' });
+    }
+  };
+
+  const handleCheckInOnce = async () => {
+    if (!navigator.geolocation) {
+      showToast({ message: '此裝置不支援 GPS 定位', tone: 'error' });
+      return;
+    }
+    setIsCheckingIn(true);
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        const lat = Number(pos.coords.latitude.toFixed(6));
+        const lng = Number(pos.coords.longitude.toFixed(6));
+        try {
+          await updateMyLocation({
+            lat,
+            lng,
+            accuracy: Math.round(pos.coords.accuracy),
+            statusText: statusDraft.trim() || undefined,
+            isLive: isLiveSharing,
+            updatedAt: Date.now(),
+          });
+          setFocusTarget({ lat, lng, zoom: 16, ts: Date.now() });
+          showToast({ message: '已在地圖上標註「我在這裡」', tone: 'success' });
+        } catch {
+          showToast({ message: '位置上傳失敗，請稍後再試', tone: 'error' });
+        } finally {
+          setIsCheckingIn(false);
+        }
+      },
+      () => {
+        setIsCheckingIn(false);
+        showToast({ message: '無法取得目前位置，請確認定位權限', tone: 'error' });
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
+  };
+
+  const handleClearMyLocation = async () => {
+    setIsLiveSharing(false);
+    lastLiveWriteRef.current = null;
+    try {
+      await clearMyLocation();
+      if (selectedMemberUid === user?.uid) setSelectedMemberUid(null);
+      showToast({ message: '已清除我的地圖位置標記', tone: 'info' });
+    } catch {
+      showToast({ message: '清除位置失敗，請稍後再試', tone: 'error' });
+    }
+  };
+
   // Mutual exclusion helpers: never let floating detail/preview cards collide with expanded sheet
   const openSheet = () => {
     setSelectedPlaceId(null);
+    setSelectedMemberUid(null);
     setPreviewPlace(null);
     setDraftPin(null);
     setIsSheetOpen(true);
@@ -305,8 +449,25 @@ export function MapTab() {
   const selectPin = (placeId: string) => {
     setPreviewPlace(null);
     setDraftPin(null);
+    setSelectedMemberUid(null);
     setIsSheetOpen(false);
     setSelectedPlaceId(placeId);
+  };
+
+  const selectMemberPin = (member: TripMember) => {
+    setPreviewPlace(null);
+    setDraftPin(null);
+    setSelectedPlaceId(null);
+    setIsSheetOpen(false);
+    setSelectedMemberUid(member.uid);
+    if (member.location) {
+      setFocusTarget({
+        lat: member.location.lat,
+        lng: member.location.lng,
+        zoom: 16,
+        ts: Date.now(),
+      });
+    }
   };
 
   const handleToggleVote = async (place: Place) => {
@@ -324,8 +485,9 @@ export function MapTab() {
 
   const handleMapClick = (ev: MapMouseEvent) => {
     if (!ev.detail.latLng) return;
-    if (selectedPlaceId || previewPlace || draftPin || isSheetOpen) {
+    if (selectedPlaceId || selectedMemberUid || previewPlace || draftPin || isSheetOpen) {
       setSelectedPlaceId(null);
+      setSelectedMemberUid(null);
       setPreviewPlace(null);
       setDraftPin(null);
       setIsSheetOpen(false);
@@ -463,7 +625,7 @@ export function MapTab() {
 
   const sheetHeightClass = isSheetOpen ? 'h-[66dvh]' : 'h-[56px]';
   const hasMapsKey = Boolean(MAPS_API_KEY && MAPS_API_KEY.trim().length > 10);
-  const hasFloatingCard = Boolean(selectedPlace || previewPlace || draftPin);
+  const hasFloatingCard = Boolean(selectedPlace || selectedMember || previewPlace || draftPin);
 
   return (
     <div className="relative h-map-safe w-full overflow-hidden bg-canvas">
@@ -551,6 +713,56 @@ export function MapTab() {
                     </AdvancedMarker>
                   );
                 })}
+
+              {/* Companion Live / Check-in Avatar Pins */}
+              {membersWithLocation.map((member) => {
+                const loc = member.location!;
+                const isSelected = selectedMemberUid === member.uid;
+                const isRecentlyLive =
+                  loc.isLive && Date.now() - loc.updatedAt < 5 * 60 * 1000;
+                return (
+                  <AdvancedMarker
+                    key={`member-${member.uid}`}
+                    position={{ lat: loc.lat, lng: loc.lng }}
+                    zIndex={isSelected ? 65 : 45}
+                    onClick={() => selectMemberPin(member)}
+                  >
+                    <button
+                      type="button"
+                      data-selected={isSelected}
+                      className="relative flex flex-col items-center group"
+                      title={`${member.displayName}${loc.statusText ? `：${loc.statusText}` : ''}`}
+                    >
+                      <span className="relative flex items-center justify-center">
+                        {isRecentlyLive && (
+                          <span className="absolute -inset-1.5 rounded-full bg-net-blue/35 animate-ping" />
+                        )}
+                        {member.photoURL ? (
+                          <img
+                            src={member.photoURL}
+                            alt={member.displayName}
+                            className={`map-pin-shell w-9 h-9 rounded-full object-cover ${
+                              isSelected ? 'ring-4 ring-net-blue/35' : ''
+                            }`}
+                          />
+                        ) : (
+                          <span
+                            className={`map-pin-shell w-9 h-9 rounded-full bg-net-blue text-white text-xs font-bold flex items-center justify-center ${
+                              isSelected ? 'ring-4 ring-net-blue/35' : ''
+                            }`}
+                          >
+                            {member.displayName.slice(0, 1)}
+                          </span>
+                        )}
+                      </span>
+                      <span className="mt-1 px-2 py-0.5 rounded-full bg-rock-dark/90 text-white text-[10px] font-semibold shadow-sm max-w-[110px] truncate">
+                        {member.displayName}
+                        {loc.statusText ? ` · ${loc.statusText}` : ''}
+                      </span>
+                    </button>
+                  </AdvancedMarker>
+                );
+              })}
 
               {/* Search Preview Marker */}
               {previewPlace && (
@@ -748,11 +960,29 @@ export function MapTab() {
             </div>
           </div>
 
-          {/* Bottom-Right Map Utility Buttons (Recenter Fukuoka & My Location) */}
+          {/* Bottom-Right Map Utility Buttons (Live Location Share, Recenter Fukuoka & My Location) */}
           {!isSheetOpen && !hasFloatingCard && (
             <div className="absolute inset-x-0 bottom-[68px] z-20 pointer-events-none px-3">
               <div className="max-w-2xl mx-auto flex justify-end">
-                <div className="pointer-events-auto flex flex-col gap-2">
+                <div className="pointer-events-auto flex flex-col items-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setLocationModalOpen(true)}
+                    className={`h-10 px-3 rounded-full shadow-float border text-xs font-semibold inline-flex items-center gap-1.5 active:scale-95 transition ${
+                      isLiveSharing
+                        ? 'bg-net-blue text-white border-white'
+                        : 'bg-white/95 backdrop-blur text-net-blue border-sea-foam/70 hover:bg-white'
+                    }`}
+                  >
+                    <Radio className={`w-3.5 h-3.5 ${isLiveSharing ? 'animate-pulse' : ''}`} />
+                    <span>
+                      {isLiveSharing
+                        ? '即時定位中'
+                        : membersWithLocation.length > 0
+                          ? `旅伴位置 (${membersWithLocation.length})`
+                          : '我在這'}
+                    </span>
+                  </button>
                   <button
                     type="button"
                     onClick={() =>
@@ -943,6 +1173,103 @@ export function MapTab() {
                 className="py-2.5 px-3 rounded-xl bg-sea-foam/65 text-net-blue text-xs font-semibold"
               >
                 編輯詳情
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Selected Companion Location Card */}
+      {selectedMember && selectedMember.location && !previewPlace && !isSheetOpen && (
+        <div className="absolute left-3 right-3 bottom-[68px] z-[25] max-w-lg mx-auto animate-pop-in">
+          <div className="bg-white rounded-2xl p-4 shadow-float border border-sea-foam/80">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-3 min-w-0">
+                {selectedMember.photoURL ? (
+                  <img
+                    src={selectedMember.photoURL}
+                    alt={selectedMember.displayName}
+                    className="w-11 h-11 rounded-full object-cover border-2 border-sea-foam shrink-0"
+                  />
+                ) : (
+                  <span className="w-11 h-11 rounded-full bg-net-blue text-white font-bold text-base flex items-center justify-center shrink-0">
+                    {selectedMember.displayName.slice(0, 1)}
+                  </span>
+                )}
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <h4 className="text-base font-bold text-rock-dark truncate">
+                      {selectedMember.displayName}
+                    </h4>
+                    <span
+                      className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
+                        selectedMember.location.isLive &&
+                        Date.now() - selectedMember.location.updatedAt < 5 * 60 * 1000
+                          ? 'bg-net-blue text-white'
+                          : 'bg-sea-foam text-net-blue'
+                      }`}
+                    >
+                      {selectedMember.location.isLive &&
+                      Date.now() - selectedMember.location.updatedAt < 5 * 60 * 1000
+                        ? '即時位置'
+                        : '位置打卡'}
+                    </span>
+                  </div>
+                  <p className="text-xs text-sand-ink mt-0.5 tabular-nums">
+                    {formatRelativeTime(selectedMember.location.updatedAt)}更新
+                    {myLocation && selectedMember.uid !== user?.uid
+                      ? ` · 距離你 ${formatDistance(
+                          distanceMeters(
+                            myLocation.lat,
+                            myLocation.lng,
+                            selectedMember.location.lat,
+                            selectedMember.location.lng
+                          )
+                        )}`
+                      : ''}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedMemberUid(null)}
+                aria-label="關閉旅伴位置卡"
+                className="p-1.5 text-sand-ink hover:text-rock-dark"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {selectedMember.location.statusText && (
+              <p className="text-xs text-rock-dark bg-canvas rounded-xl px-3 py-2 mt-2.5">
+                「{selectedMember.location.statusText}」
+              </p>
+            )}
+
+            <div className="flex items-center gap-2 mt-3">
+              <a
+                href={buildGoogleMapsSearchUrl(
+                  '',
+                  selectedMember.location.lat,
+                  selectedMember.location.lng
+                )}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex-1 py-2.5 px-3 rounded-xl bg-net-blue text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+              >
+                <Navigation className="w-3.5 h-3.5" />
+                開啟 Google Maps 導航去找他
+                <ExternalLink className="w-3 h-3" />
+              </a>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedMemberUid(null);
+                  setLocationModalOpen(true);
+                }}
+                className="py-2.5 px-3 rounded-xl bg-sea-foam/70 text-net-blue text-xs font-semibold shrink-0"
+              >
+                位置管理
               </button>
             </div>
           </div>
@@ -1605,6 +1932,23 @@ export function MapTab() {
               showToast({ message: '儲存行程失敗，請稍後再試', tone: 'error' });
             }
           }}
+        />
+      )}
+
+      {/* Companion Live Location & Check-in Modal */}
+      {locationModalOpen && (
+        <LocationShareModal
+          currentUserUid={user?.uid}
+          membersWithLocation={membersWithLocation}
+          isLiveSharing={isLiveSharing}
+          isCheckingIn={isCheckingIn}
+          statusDraft={statusDraft}
+          onStatusDraftChange={setStatusDraft}
+          onToggleLive={handleToggleLiveSharing}
+          onCheckInOnce={handleCheckInOnce}
+          onClearMyLocation={handleClearMyLocation}
+          onFocusMember={selectMemberPin}
+          onClose={() => setLocationModalOpen(false)}
         />
       )}
 

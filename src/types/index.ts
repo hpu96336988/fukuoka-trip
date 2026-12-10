@@ -91,12 +91,22 @@ export interface NoteItem {
   updatedAt: number;
 }
 
+export interface MemberLocation {
+  lat: number;
+  lng: number;
+  accuracy?: number;
+  statusText?: string;
+  isLive: boolean;
+  updatedAt: number;
+}
+
 export interface TripMember {
   uid: string;
   displayName: string;
   email?: string;
   photoURL?: string;
   isPlaceholder?: boolean;
+  location?: MemberLocation;
   updatedAt: number;
 }
 

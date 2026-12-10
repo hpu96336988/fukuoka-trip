@@ -34,7 +34,10 @@
   - 內建快捷金額（`¥1,000`、`¥5,000`、`¥10,000`）與 **「免稅計算開關（扣除 10% 消費稅 ÷ 1.1）」**。
 
 ### 2. 分頁一：地圖行程（Map & Itinerary）
-- **全螢幕福岡互動地圖**：預設中心為博多／天神（`33.5902, 130.4017`），切換分頁時地圖保持常駐不重複重新載入；右下角附「回到福岡中心」與「定位目前位置」快捷按鈕。
+- **全螢幕福岡互動地圖**：預設中心為博多／天神（`33.5902, 130.4017`），切換分頁時地圖保持常駐不重複重新載入；右下角附 **「我在這／旅伴位置」**、「回到福岡中心」與「定位目前位置」快捷按鈕。
+- **旅伴即時定位與打卡標註**：
+  - 支援 **即時位置分享**（開啟後自動以 `15 秒／移動 15 公尺` 節流同步至地圖，呈現海藍脈衝光暈）與 **單次打卡「我在這裡」**（最省電，可附帶狀態文字如「集合等你」「排隊中」）。
+  - 旅伴頭像直接顯示於地圖上，點擊頭像可查看狀態、更新時間、與自己的直線距離，並一鍵 **開啟 Google Maps 導航去找對方**；隨時可關閉或一鍵清除自己的位置標記（僅白名單旅伴可見）。
 - **Places 搜尋與預覽**：輸入日本店名或景點，選取後於地圖預覽並支援 **一鍵加入口袋名單**（自動帶入名稱、座標、地址、分類、區域與 Google Maps 連結）。
 - **福岡即時天氣條**：顯示今日氣溫區間與降雨機率，點擊展開未來 5 日浮層預報。
 - **篩選與天數切換**：
@@ -181,6 +184,7 @@
             ├── WeatherWidget.tsx  # 福岡即時天氣精簡條與 5 日浮層預報
             ├── PlaceFormModal.tsx # 新增／編輯地點表單
             ├── ItineraryFormModal.tsx # 新增／編輯每日行程表單（含地點搜尋）
+            ├── LocationShareModal.tsx # 旅伴即時位置分享、單次打卡與狀態標註
             └── ImportPlacesModal.tsx  # 批次匯入 Google Takeout CSV／店名清單
 ```
 
@@ -198,7 +202,7 @@
 | `expenses` | 分帳記帳 | `title`, `amount`, `currency`, `exchangeRate`, `paidByUid`, `splitType`, `splits`, `date` |
 | `shopping` | 購物免稅 | `itemName`, `storeName`, `estimatedJpy`, `quantity`, `forWhom`, `isBought` |
 | `notes` | 旅途記事 | `type` (`flight` / `hotel` / `voucher` / `jp_card` / `general`), `title`, `content`, `jpText`, `code`, `linkUrl`, `presetId` |
-| `members` | 旅伴資料 | `uid`, `displayName`, `email`, `photoURL`, `isPlaceholder` |
+| `members` | 旅伴資料與位置 | `uid`, `displayName`, `email`, `photoURL`, `isPlaceholder`, `location` (`lat`, `lng`, `statusText`, `isLive`, `updatedAt`) |
 
 ---
 

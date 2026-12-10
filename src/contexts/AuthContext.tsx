@@ -9,11 +9,13 @@ import {
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
   onSnapshot,
   setDoc,
+  updateDoc,
   writeBatch,
   type FirestoreError,
 } from 'firebase/firestore';
@@ -27,7 +29,7 @@ import {
   type ReactNode,
 } from 'react';
 import { auth, db, googleProvider, isFirebaseConfigured } from '../lib/firebase';
-import type { ExpenseItem, TripMember } from '../types';
+import type { ExpenseItem, MemberLocation, TripMember } from '../types';
 
 interface AuthContextValue {
   user: User | null;
@@ -44,6 +46,8 @@ interface AuthContextValue {
   renameMember: (uid: string, displayName: string) => Promise<void>;
   removePlaceholderMember: (uid: string) => Promise<void>;
   mergePlaceholderMember: (fromUid: string, toUid: string, toName: string) => Promise<number>;
+  updateMyLocation: (location: MemberLocation) => Promise<void>;
+  clearMyLocation: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -146,6 +150,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             email: data.email,
             photoURL: data.photoURL,
             isPlaceholder: Boolean(data.isPlaceholder),
+            location: data.location,
             updatedAt: data.updatedAt ?? 0,
           };
         });
@@ -286,6 +291,37 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     []
   );
 
+  const updateMyLocation = useCallback(
+    async (location: MemberLocation) => {
+      if (!db || !user) return;
+      const cleanLocation: Record<string, unknown> = {
+        lat: location.lat,
+        lng: location.lng,
+        isLive: location.isLive,
+        updatedAt: location.updatedAt,
+      };
+      if (typeof location.accuracy === 'number') cleanLocation.accuracy = location.accuracy;
+      if (location.statusText?.trim()) cleanLocation.statusText = location.statusText.trim();
+      await setDoc(
+        doc(db, 'members', user.uid),
+        {
+          location: cleanLocation,
+          updatedAt: Date.now(),
+        },
+        { merge: true }
+      );
+    },
+    [user]
+  );
+
+  const clearMyLocation = useCallback(async () => {
+    if (!db || !user) return;
+    await updateDoc(doc(db, 'members', user.uid), {
+      location: deleteField(),
+      updatedAt: Date.now(),
+    });
+  }, [user]);
+
   const value = useMemo<AuthContextValue>(
     () => ({
       user,
@@ -302,6 +338,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       renameMember,
       removePlaceholderMember,
       mergePlaceholderMember,
+      updateMyLocation,
+      clearMyLocation,
     }),
     [
       user,
@@ -318,6 +356,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       renameMember,
       removePlaceholderMember,
       mergePlaceholderMember,
+      updateMyLocation,
+      clearMyLocation,
     ]
   );
 

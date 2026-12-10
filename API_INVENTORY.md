@@ -51,10 +51,11 @@
 - **程式碼位置**：
   - `src/lib/firebase.ts`（`initializeFirestore` 搭配 `persistentLocalCache` + `persistentMultipleTabManager`）
   - `src/hooks/useFirestoreCollection.ts`（即時監聽 `onSnapshot`、`deleteField` 欄位清除、`writeBatch` 批次寫入）
-  - `src/contexts/AuthContext.tsx`（`members` 集合同步、白名單先行驗證與預先旅伴帳目合併）
+  - `src/contexts/AuthContext.tsx`（`members` 集合同步、白名單先行驗證、預先旅伴帳目合併與旅伴即時位置／打卡同步）
 - **安全與用量管控**：
   - 安全規則範本見 `firestore.rules`，以 `request.auth.token.email in [...]` 白名單嚴格限制僅旅伴可讀寫。
-  - 雙人使用量極低（每日數十至數百次讀寫），遠低於免費額度（每日 50,000 reads / 20,000 writes / 20,000 deletes）。
+  - 即時位置分享內建 `15 秒／移動 15 公尺` 雙重節流寫入（每小時最多約 180 次寫入），且完全使用瀏覽器原生 Geolocation API，**不消耗任何額外 Google Maps / Places API 費用**。
+  - 雙人使用量極低，遠低於免費額度（每日 50,000 reads / 20,000 writes / 20,000 deletes）。
 
 ### 2.3 Google Maps JavaScript API
 - **端點**：`https://maps.googleapis.com/maps/api/js`（透過 `@vis.gl/react-google-maps` 載入）
