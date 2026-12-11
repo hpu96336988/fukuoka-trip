@@ -79,55 +79,47 @@ function parseCsvRows(text: string): { title: string; note: string; url: string 
     .filter((item) => item.title.length > 0);
 }
 
-function resolvePlaceViaGoogleMaps(
+async function resolvePlaceViaGoogleMaps(
   query: string
 ): Promise<{ lat: number; lng: number; address?: string; category?: PlaceCategory } | null> {
-  return new Promise((resolve) => {
-    const gm = window.google?.maps;
-    if (!gm?.places?.PlacesService) {
-      resolve(null);
-      return;
-    }
-    const service = new gm.places.PlacesService(document.createElement('div'));
-    service.findPlaceFromQuery(
-      {
-        query,
-        fields: ['name', 'geometry', 'formatted_address', 'types'],
-        locationBias: {
-          center: FUKUOKA_CENTER,
-          radius: 50000,
-        },
+  const PlaceClass = window.google?.maps?.places?.Place;
+  if (!PlaceClass?.searchByText) return null;
+
+  try {
+    const { places } = await PlaceClass.searchByText({
+      textQuery: query,
+      fields: ['displayName', 'location', 'formattedAddress', 'types'],
+      locationBias: {
+        center: FUKUOKA_CENTER,
+        radius: 50000,
       },
-      (results, status) => {
-        if (
-          status === gm.places.PlacesServiceStatus.OK &&
-          results &&
-          results[0]?.geometry?.location
-        ) {
-          const r = results[0];
-          const types = r.types ?? [];
-          let category: PlaceCategory = 'food';
-          if (types.includes('cafe') || types.includes('bakery')) category = 'cafe';
-          else if (types.includes('shopping_mall') || types.includes('store')) category = 'shopping';
-          else if (
-            types.includes('tourist_attraction') ||
-            types.includes('park') ||
-            types.includes('museum')
-          ) {
-            category = 'sightseeing';
-          }
-          resolve({
-            lat: r.geometry!.location!.lat(),
-            lng: r.geometry!.location!.lng(),
-            address: r.formatted_address,
-            category,
-          });
-        } else {
-          resolve(null);
-        }
-      }
-    );
-  });
+      language: 'zh-TW',
+      maxResultCount: 1,
+    });
+    const first = places?.[0];
+    if (!first?.location) return null;
+    const types = first.types ?? [];
+    let category: PlaceCategory = 'food';
+    if (types.includes('cafe') || types.includes('coffee_shop') || types.includes('bakery')) {
+      category = 'cafe';
+    } else if (types.includes('shopping_mall') || types.includes('store')) {
+      category = 'shopping';
+    } else if (
+      types.includes('tourist_attraction') ||
+      types.includes('park') ||
+      types.includes('museum')
+    ) {
+      category = 'sightseeing';
+    }
+    return {
+      lat: first.location.lat(),
+      lng: first.location.lng(),
+      address: first.formattedAddress ?? undefined,
+      category,
+    };
+  } catch {
+    return null;
+  }
 }
 
 function delay(ms: number) {

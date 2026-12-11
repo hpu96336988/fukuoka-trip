@@ -30,12 +30,29 @@ interface PlacesSearchBoxProps {
   onQuickAddManual: () => void;
 }
 
+export const NEW_PLACE_DETAIL_FIELDS = [
+  'displayName',
+  'formattedAddress',
+  'location',
+  'googleMapsURI',
+  'types',
+  'regularOpeningHours',
+  'rating',
+  'userRatingCount',
+  'nationalPhoneNumber',
+  'websiteURI',
+];
+
 export function inferCategory(types?: string[]): PlaceCategory {
   if (!types) return 'other';
-  if (types.includes('cafe') || types.includes('bakery')) return 'cafe';
+  if (types.includes('cafe') || types.includes('coffee_shop') || types.includes('bakery')) {
+    return 'cafe';
+  }
   if (
     types.includes('restaurant') ||
     types.includes('food') ||
+    types.includes('ramen_restaurant') ||
+    types.includes('japanese_restaurant') ||
     types.includes('meal_takeaway') ||
     types.includes('bar')
   ) {
@@ -46,7 +63,8 @@ export function inferCategory(types?: string[]): PlaceCategory {
     types.includes('department_store') ||
     types.includes('store') ||
     types.includes('clothing_store') ||
-    types.includes('drugstore')
+    types.includes('drugstore') ||
+    types.includes('supermarket')
   ) {
     return 'shopping';
   }
@@ -81,25 +99,25 @@ export function inferArea(address: string): string {
   return '福岡市區';
 }
 
-export function mapPlaceResultToPreview(
-  place: google.maps.places.PlaceResult,
+export async function mapNewPlaceToPreview(
+  place: google.maps.places.Place,
   fallbackName: string,
   fallbackAddress: string,
   source: 'search' | 'map_poi'
-): PreviewPlaceData | null {
-  if (!place.geometry?.location) return null;
-  const lat = place.geometry.location.lat();
-  const lng = place.geometry.location.lng();
-  const name = place.name || fallbackName;
-  const address = place.formatted_address || fallbackAddress;
-  const googleMapsUrl = place.url || buildGoogleMapsSearchUrl(name, lat, lng);
-  const weekdayHours = place.opening_hours?.weekday_text;
+): Promise<PreviewPlaceData | null> {
+  if (!place.location) return null;
+  const lat = place.location.lat();
+  const lng = place.location.lng();
+  const name = place.displayName || fallbackName;
+  const address = place.formattedAddress || fallbackAddress;
+  const googleMapsUrl = place.googleMapsURI || buildGoogleMapsSearchUrl(name, lat, lng);
+  const weekdayHours = place.regularOpeningHours?.weekdayDescriptions;
   const openingHours = weekdayHours?.[0] ? weekdayHours.join(' / ') : undefined;
 
   let openNow: boolean | undefined;
   try {
-    if (typeof place.opening_hours?.isOpen === 'function') {
-      openNow = place.opening_hours.isOpen();
+    if (typeof place.isOpen === 'function') {
+      openNow = await place.isOpen();
     }
   } catch {
     openNow = undefined;
@@ -117,26 +135,13 @@ export function mapPlaceResultToPreview(
     weekdayHours,
     rating: typeof place.rating === 'number' ? place.rating : undefined,
     userRatingsTotal:
-      typeof place.user_ratings_total === 'number' ? place.user_ratings_total : undefined,
+      typeof place.userRatingCount === 'number' ? place.userRatingCount : undefined,
     openNow,
-    phone: place.formatted_phone_number,
-    website: place.website,
+    phone: place.nationalPhoneNumber ?? undefined,
+    website: place.websiteURI ?? undefined,
     source,
   };
 }
-
-export const PLACE_DETAIL_FIELDS = [
-  'name',
-  'formatted_address',
-  'geometry',
-  'url',
-  'types',
-  'opening_hours',
-  'rating',
-  'user_ratings_total',
-  'formatted_phone_number',
-  'website',
-];
 
 export function PlacesSearchBox({
   onPreviewPlace,
@@ -146,25 +151,14 @@ export function PlacesSearchBox({
   const placesLib = useMapsLibrary('places');
 
   const [query, setQuery] = useState('');
-  const [predictions, setPredictions] = useState<google.maps.places.AutocompletePrediction[]>([]);
+  const [predictions, setPredictions] = useState<google.maps.places.PlacePrediction[]>([]);
   const [searching, setSearching] = useState(false);
   const [openDropdown, setOpenDropdown] = useState(false);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const autocompleteRef = useRef<google.maps.places.AutocompleteService | null>(null);
-  const placesServiceRef = useRef<google.maps.places.PlacesService | null>(null);
+  const sessionTokenRef = useRef<google.maps.places.AutocompleteSessionToken | null>(null);
   const debounceRef = useRef<number | null>(null);
   const skipNextSearchRef = useRef<boolean>(false);
-
-  useEffect(() => {
-    if (!placesLib) return;
-    autocompleteRef.current = new placesLib.AutocompleteService();
-    if (map) {
-      placesServiceRef.current = new placesLib.PlacesService(map);
-    } else {
-      placesServiceRef.current = new placesLib.PlacesService(document.createElement('div'));
-    }
-  }, [placesLib, map]);
 
   // Close dropdown when clicking outside
   useEffect(() => {
@@ -188,69 +182,71 @@ export function PlacesSearchBox({
     }
 
     const trimmed = query.trim();
-    if (!trimmed || !autocompleteRef.current) {
+    if (!trimmed || !placesLib?.AutocompleteSuggestion) {
       setPredictions([]);
       setSearching(false);
       return;
     }
 
+    let cancelled = false;
     setSearching(true);
     debounceRef.current = window.setTimeout(() => {
-      autocompleteRef.current?.getPlacePredictions(
-        {
-          input: trimmed,
-          componentRestrictions: { country: 'jp' },
-          locationBias: {
-            center: FUKUOKA_CENTER,
-            radius: 40000,
-          },
+      if (!sessionTokenRef.current) {
+        sessionTokenRef.current = new placesLib.AutocompleteSessionToken();
+      }
+      placesLib.AutocompleteSuggestion.fetchAutocompleteSuggestions({
+        input: trimmed,
+        includedRegionCodes: ['jp'],
+        locationBias: {
+          center: FUKUOKA_CENTER,
+          radius: 40000,
         },
-        (results, status) => {
-          setSearching(false);
-          if (status === google.maps.places.PlacesServiceStatus.OK && results) {
-            setPredictions(results);
-            setOpenDropdown(true);
-          } else {
-            setPredictions([]);
-          }
-        }
-      );
+        language: 'zh-TW',
+        sessionToken: sessionTokenRef.current,
+      })
+        .then(({ suggestions }) => {
+          if (cancelled) return;
+          const list = suggestions
+            .map((s) => s.placePrediction)
+            .filter((p): p is google.maps.places.PlacePrediction => Boolean(p));
+          setPredictions(list);
+          setOpenDropdown(list.length > 0);
+        })
+        .catch(() => {
+          if (!cancelled) setPredictions([]);
+        })
+        .finally(() => {
+          if (!cancelled) setSearching(false);
+        });
     }, 300);
 
     return () => {
+      cancelled = true;
       if (debounceRef.current) window.clearTimeout(debounceRef.current);
     };
-  }, [query]);
+  }, [query, placesLib]);
 
-  const handleSelectPrediction = (prediction: google.maps.places.AutocompletePrediction) => {
-    if (!placesServiceRef.current) return;
+  const handleSelectPrediction = async (prediction: google.maps.places.PlacePrediction) => {
     skipNextSearchRef.current = true;
     setOpenDropdown(false);
     setPredictions([]);
-    setQuery(prediction.structured_formatting.main_text);
+    const mainLabel = prediction.mainText?.text || prediction.text.text;
+    const secondaryLabel = prediction.secondaryText?.text || prediction.text.text;
+    setQuery(mainLabel);
 
-    placesServiceRef.current.getDetails(
-      {
-        placeId: prediction.place_id,
-        fields: PLACE_DETAIL_FIELDS,
-      },
-      (place, status) => {
-        if (status !== google.maps.places.PlacesServiceStatus.OK || !place) {
-          return;
-        }
-        const preview = mapPlaceResultToPreview(
-          place,
-          prediction.structured_formatting.main_text,
-          prediction.description,
-          'search'
-        );
-        if (!preview) return;
-
-        map?.panTo({ lat: preview.lat, lng: preview.lng });
-        map?.setZoom(16);
-        onPreviewPlace(preview);
-      }
-    );
+    try {
+      const place = prediction.toPlace();
+      await place.fetchFields({ fields: NEW_PLACE_DETAIL_FIELDS });
+      // Reset session token after Place Details completes per Google billing best practice
+      sessionTokenRef.current = null;
+      const preview = await mapNewPlaceToPreview(place, mainLabel, secondaryLabel, 'search');
+      if (!preview) return;
+      map?.panTo({ lat: preview.lat, lng: preview.lng });
+      map?.setZoom(16);
+      onPreviewPlace(preview);
+    } catch {
+      sessionTokenRef.current = null;
+    }
   };
 
   return (
@@ -278,6 +274,7 @@ export function PlacesSearchBox({
               setQuery('');
               setPredictions([]);
               setOpenDropdown(false);
+              sessionTokenRef.current = null;
               onPreviewPlace(null);
             }}
             className="p-1 text-sand-ink hover:text-rock-dark"
@@ -301,19 +298,19 @@ export function PlacesSearchBox({
         <div className="absolute left-0 right-0 mt-1.5 bg-white/98 backdrop-blur-md rounded-2xl shadow-float border border-sea-foam/70 overflow-hidden z-50 max-h-64 overflow-y-auto animate-pop-in">
           {predictions.map((item) => (
             <button
-              key={item.place_id}
+              key={item.placeId}
               type="button"
-              onClick={() => handleSelectPrediction(item)}
+              onClick={() => void handleSelectPrediction(item)}
               className="w-full text-left px-3.5 py-2.5 hover:bg-sea-foam/35 transition flex items-start gap-2.5 border-b border-sea-foam/40 last:border-none"
             >
               <MapPin className="w-4 h-4 text-net-blue shrink-0 mt-0.5" />
               <div className="min-w-0">
                 <p className="text-sm font-medium text-rock-dark truncate">
-                  {item.structured_formatting.main_text}
+                  {item.mainText?.text || item.text.text}
                 </p>
-                <p className="text-xs text-sand-ink truncate">
-                  {item.structured_formatting.secondary_text}
-                </p>
+                {item.secondaryText?.text && (
+                  <p className="text-xs text-sand-ink truncate">{item.secondaryText.text}</p>
+                )}
               </div>
             </button>
           ))}

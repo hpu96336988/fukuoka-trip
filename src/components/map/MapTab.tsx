@@ -67,8 +67,8 @@ import {
 } from './LocationShareModal';
 import { PlaceFormModal } from './PlaceFormModal';
 import {
-  mapPlaceResultToPreview,
-  PLACE_DETAIL_FIELDS,
+  mapNewPlaceToPreview,
+  NEW_PLACE_DETAIL_FIELDS,
   PlacesSearchBox,
   type PreviewPlaceData,
 } from './PlacesSearchBox';
@@ -184,27 +184,31 @@ function PoiLookupController({
   const placesLib = useMapsLibrary('places');
 
   useEffect(() => {
-    if (!request || !placesLib) return;
-    const service = new placesLib.PlacesService(map ?? document.createElement('div'));
+    if (!request || !placesLib?.Place) return;
     let active = true;
-    service.getDetails(
-      {
-        placeId: request.placeId,
-        fields: PLACE_DETAIL_FIELDS,
-      },
-      (place, status) => {
+
+    (async () => {
+      try {
+        const place = new placesLib.Place({
+          id: request.placeId,
+          requestedLanguage: 'zh-TW',
+        });
+        await place.fetchFields({ fields: NEW_PLACE_DETAIL_FIELDS });
         if (!active) return;
-        if (status === google.maps.places.PlacesServiceStatus.OK && place) {
-          const preview = mapPlaceResultToPreview(place, '', '', 'map_poi');
-          if (preview) {
-            map?.panTo({ lat: preview.lat, lng: preview.lng });
-            onResolved(preview);
-            return;
-          }
+        const preview = await mapNewPlaceToPreview(place, '', '', 'map_poi');
+        if (!active) return;
+        if (preview) {
+          map?.panTo({ lat: preview.lat, lng: preview.lng });
+          onResolved(preview);
+        } else {
+          onError();
         }
-        onError();
+      } catch (err) {
+        console.error('[Places API (New) POI Lookup Error]', err);
+        if (active) onError();
       }
-    );
+    })();
+
     return () => {
       active = false;
     };

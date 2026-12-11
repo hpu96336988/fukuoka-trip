@@ -65,16 +65,16 @@
 - **省配額設計**：
   - `src/App.tsx` 保持 `MapTab` 常駐掛載，切換其他分頁再切回地圖**不會**重複載入 Google Maps，大幅減少 Dynamic Maps 載入次數。
 
-### 2.4 Google Places API（Maps JS `places` 函式庫）
-- **環境變數**：`VITE_GOOGLE_MAPS_API_KEY`（與 Maps JS 共用，需在 GCP 專案同時啟用 **Places API**）
+### 2.4 Google Places API (New)（Maps JS `places` 函式庫）
+- **環境變數**：`VITE_GOOGLE_MAPS_API_KEY`（與 Maps JS 共用，需在 GCP 專案啟用 **Places API (New)**）
 - **程式碼位置與呼叫方法**：
   - `src/components/map/PlacesSearchBox.tsx` & `src/components/map/MapTab.tsx`：
-    - `AutocompleteService.getPlacePredictions`（含 `300ms` debounce、`country: 'jp'` 篩選與選取後防重複觸發）
-    - `PlacesService.getDetails`（使用者從搜尋選取或直接點擊 Google Maps 原生 POI 圖示時觸發，已限定 `fields` 白名單：`name`, `formatted_address`, `geometry`, `url`, `types`, `opening_hours`, `rating`, `user_ratings_total`, `formatted_phone_number`, `website`）
+    - `AutocompleteSuggestion.fetchAutocompleteSuggestions`（含 `300ms` debounce、`AutocompleteSessionToken` 節費、日本地區篩選與選取後防重複觸發）
+    - `Place.fetchFields`（使用者從搜尋選取或直接點擊 Google Maps 原生 POI 圖示時觸發，明確限定欄位：`displayName`, `formattedAddress`, `location`, `googleMapsURI`, `types`, `regularOpeningHours`, `rating`, `userRatingCount`, `nationalPhoneNumber`, `websiteURI`）
   - `src/components/map/ImportPlacesModal.tsx`：
-    - `PlacesService.findPlaceFromQuery`（僅在使用者手動上傳 CSV 或貼上純文字店名批次匯入時觸發，已限定 `fields: ['name', 'geometry', 'formatted_address', 'types']` 並間隔 `240ms` 節流）
+    - `Place.searchByText`（僅在使用者手動上傳 CSV 或貼上純文字店名批次匯入時觸發，限定 4 個基礎欄位並間隔 `240ms` 節流）
 - **管控建議**：
-  - 於 Google Cloud Console 對此金鑰設定 **API 限制**，僅勾選 `Maps JavaScript API` 與 `Places API`。
+  - 於 Google Cloud Console 對此金鑰設定 **API 限制**，僅勾選 `Maps JavaScript API` 與 `Places API (New)`。
   - 設定 **網站限制**：`https://<GITHUB_USER>.github.io/*` 與 `http://localhost:5173/*`。
 
 ### 2.5 Open Exchange Rates API（免 Key）
