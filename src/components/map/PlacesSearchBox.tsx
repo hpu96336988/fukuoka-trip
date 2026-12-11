@@ -36,6 +36,8 @@ export const NEW_PLACE_DETAIL_FIELDS = [
   'location',
   'googleMapsURI',
   'types',
+  'businessStatus',
+  'utcOffsetMinutes',
   'regularOpeningHours',
   'rating',
   'userRatingCount',
@@ -99,6 +101,70 @@ export function inferArea(address: string): string {
   return '福岡市區';
 }
 
+const WEEK_MINUTES = 7 * 24 * 60;
+
+/**
+ * Compute whether a Place (New API) is currently open from regularOpeningHours.periods
+ * + utcOffsetMinutes + businessStatus. Avoids Place.prototype.isOpen(), which is only
+ * available on Google Maps JS API beta channel.
+ */
+export function computeOpenNow(
+  place: google.maps.places.Place,
+  now: Date = new Date()
+): boolean | undefined {
+  if (
+    place.businessStatus === 'CLOSED_PERMANENTLY' ||
+    place.businessStatus === 'CLOSED_TEMPORARILY'
+  ) {
+    return false;
+  }
+
+  const periods = place.regularOpeningHours?.periods;
+  if (!periods || periods.length === 0) return undefined;
+
+  // Google represents 24/7 places as a single period starting Sunday 00:00 with no close time
+  if (
+    periods.length === 1 &&
+    periods[0].open.day === 0 &&
+    periods[0].open.hour === 0 &&
+    periods[0].open.minute === 0 &&
+    !periods[0].close
+  ) {
+    return true;
+  }
+
+  const utcOffsetMin =
+    typeof place.utcOffsetMinutes === 'number' ? place.utcOffsetMinutes : 540; // JST fallback
+  const localMs = now.getTime() + utcOffsetMin * 60 * 1000;
+  const localDate = new Date(localMs);
+  const nowMin =
+    localDate.getUTCDay() * 24 * 60 +
+    localDate.getUTCHours() * 60 +
+    localDate.getUTCMinutes();
+
+  for (const period of periods) {
+    if (!period.open) continue;
+    const openMin =
+      period.open.day * 24 * 60 + period.open.hour * 60 + period.open.minute;
+    if (!period.close) {
+      return true;
+    }
+    const closeMin =
+      period.close.day * 24 * 60 + period.close.hour * 60 + period.close.minute;
+
+    if (closeMin > openMin) {
+      if (nowMin >= openMin && nowMin < closeMin) return true;
+    } else if (closeMin < openMin) {
+      // Wraps past Saturday 23:59 -> Sunday 00:00
+      if (nowMin >= openMin || nowMin < closeMin) return true;
+    } else if (openMin === closeMin && closeMin < WEEK_MINUTES) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 export async function mapNewPlaceToPreview(
   place: google.maps.places.Place,
   fallbackName: string,
@@ -113,15 +179,7 @@ export async function mapNewPlaceToPreview(
   const googleMapsUrl = place.googleMapsURI || buildGoogleMapsSearchUrl(name, lat, lng);
   const weekdayHours = place.regularOpeningHours?.weekdayDescriptions;
   const openingHours = weekdayHours?.[0] ? weekdayHours.join(' / ') : undefined;
-
-  let openNow: boolean | undefined;
-  try {
-    if (typeof place.isOpen === 'function') {
-      openNow = await place.isOpen();
-    }
-  } catch {
-    openNow = undefined;
-  }
+  const openNow = computeOpenNow(place);
 
   return {
     name,

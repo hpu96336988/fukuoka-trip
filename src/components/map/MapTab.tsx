@@ -569,6 +569,7 @@ export function MapTab() {
       setSelectedMemberUid(null);
       setPreviewPlace(null);
       setPreviewHoursExpanded(false);
+      setPendingPoiRequest(null);
       setLoadingPoi(false);
       setDraftPin(null);
       setIsSheetOpen(false);
