@@ -68,9 +68,9 @@
 ### 2.4 Google Places API（Maps JS `places` 函式庫）
 - **環境變數**：`VITE_GOOGLE_MAPS_API_KEY`（與 Maps JS 共用，需在 GCP 專案同時啟用 **Places API**）
 - **程式碼位置與呼叫方法**：
-  - `src/components/map/PlacesSearchBox.tsx`：
+  - `src/components/map/PlacesSearchBox.tsx` & `src/components/map/MapTab.tsx`：
     - `AutocompleteService.getPlacePredictions`（含 `300ms` debounce、`country: 'jp'` 篩選與選取後防重複觸發）
-    - `PlacesService.getDetails`（**明確指定 `fields` 白名單**：`name`, `formatted_address`, `geometry`, `url`, `types`, `opening_hours`，避免觸發高價欄位計費）
+    - `PlacesService.getDetails`（使用者從搜尋選取或直接點擊 Google Maps 原生 POI 圖示時觸發，已限定 `fields` 白名單：`name`, `formatted_address`, `geometry`, `url`, `types`, `opening_hours`, `rating`, `user_ratings_total`, `formatted_phone_number`, `website`）
   - `src/components/map/ImportPlacesModal.tsx`：
     - `PlacesService.findPlaceFromQuery`（僅在使用者手動上傳 CSV 或貼上純文字店名批次匯入時觸發，已限定 `fields: ['name', 'geometry', 'formatted_address', 'types']` 並間隔 `240ms` 節流）
 - **管控建議**：

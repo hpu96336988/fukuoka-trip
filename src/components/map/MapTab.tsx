@@ -3,6 +3,7 @@ import {
   APIProvider,
   Map as GoogleMap,
   useMap,
+  useMapsLibrary,
   type MapMouseEvent,
 } from '@vis.gl/react-google-maps';
 import {
@@ -20,16 +21,20 @@ import {
   Crosshair,
   Download,
   ExternalLink,
+  Globe,
   Heart,
+  Loader2,
   MapPin,
   Navigation,
   Pencil,
+  Phone,
   Plus,
   Radio,
   Search,
   Settings,
   ShoppingBag,
   Sparkles,
+  Star,
   Train,
   Trash2,
   Utensils,
@@ -45,6 +50,7 @@ import {
   getCategoryMeta,
   isFukuokaCoord,
   isKyushuCoord,
+  isSafeExternalUrl,
   PLACE_CATEGORIES,
   type ItineraryItem,
   type Place,
@@ -60,7 +66,12 @@ import {
   LocationShareModal,
 } from './LocationShareModal';
 import { PlaceFormModal } from './PlaceFormModal';
-import { PlacesSearchBox, type PreviewPlaceData } from './PlacesSearchBox';
+import {
+  mapPlaceResultToPreview,
+  PLACE_DETAIL_FIELDS,
+  PlacesSearchBox,
+  type PreviewPlaceData,
+} from './PlacesSearchBox';
 import { WeatherWidget } from './WeatherWidget';
 
 const MAPS_API_KEY = import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined;
@@ -160,6 +171,49 @@ function MapController({
   return null;
 }
 
+function PoiLookupController({
+  request,
+  onResolved,
+  onError,
+}: {
+  request: { placeId: string; ts: number } | null;
+  onResolved: (preview: PreviewPlaceData) => void;
+  onError: () => void;
+}) {
+  const map = useMap();
+  const placesLib = useMapsLibrary('places');
+
+  useEffect(() => {
+    if (!request || !placesLib) return;
+    const service = new placesLib.PlacesService(map ?? document.createElement('div'));
+    let active = true;
+    service.getDetails(
+      {
+        placeId: request.placeId,
+        fields: PLACE_DETAIL_FIELDS,
+      },
+      (place, status) => {
+        if (!active) return;
+        if (status === google.maps.places.PlacesServiceStatus.OK && place) {
+          const preview = mapPlaceResultToPreview(place, '', '', 'map_poi');
+          if (preview) {
+            map?.panTo({ lat: preview.lat, lng: preview.lng });
+            onResolved(preview);
+            return;
+          }
+        }
+        onError();
+      }
+    );
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [request, placesLib, map]);
+
+  return null;
+}
+
 export function MapTab() {
   const { user, members, updateMyLocation, clearMyLocation } = useAuth();
   const { confirm, showToast, openSettings } = useUi();
@@ -194,6 +248,12 @@ export function MapTab() {
   // Selection & modal state
   const [selectedPlaceId, setSelectedPlaceId] = useState<string | null>(null);
   const [previewPlace, setPreviewPlace] = useState<PreviewPlaceData | null>(null);
+  const [previewHoursExpanded, setPreviewHoursExpanded] = useState<boolean>(false);
+  const [pendingPoiRequest, setPendingPoiRequest] = useState<{
+    placeId: string;
+    ts: number;
+  } | null>(null);
+  const [loadingPoi, setLoadingPoi] = useState<boolean>(false);
   const [draftPin, setDraftPin] = useState<{ lat: number; lng: number } | null>(null);
   const [placeModal, setPlaceModal] = useState<{
     open: boolean;
@@ -484,11 +544,28 @@ export function MapTab() {
   };
 
   const handleMapClick = (ev: MapMouseEvent) => {
+    // Clicking a native Google Maps POI icon fetches full Google Place info into our Beachcombing card
+    const clickedPoiId = ev.detail.placeId;
+    if (clickedPoiId) {
+      ev.stop();
+      setSelectedPlaceId(null);
+      setSelectedMemberUid(null);
+      setDraftPin(null);
+      setPreviewPlace(null);
+      setPreviewHoursExpanded(false);
+      setIsSheetOpen(false);
+      setLoadingPoi(true);
+      setPendingPoiRequest({ placeId: clickedPoiId, ts: Date.now() });
+      return;
+    }
+
     if (!ev.detail.latLng) return;
-    if (selectedPlaceId || selectedMemberUid || previewPlace || draftPin || isSheetOpen) {
+    if (selectedPlaceId || selectedMemberUid || previewPlace || draftPin || isSheetOpen || loadingPoi) {
       setSelectedPlaceId(null);
       setSelectedMemberUid(null);
       setPreviewPlace(null);
+      setPreviewHoursExpanded(false);
+      setLoadingPoi(false);
       setDraftPin(null);
       setIsSheetOpen(false);
       return;
@@ -625,7 +702,23 @@ export function MapTab() {
 
   const sheetHeightClass = isSheetOpen ? 'h-[66dvh]' : 'h-[56px]';
   const hasMapsKey = Boolean(MAPS_API_KEY && MAPS_API_KEY.trim().length > 10);
-  const hasFloatingCard = Boolean(selectedPlace || selectedMember || previewPlace || draftPin);
+  const hasFloatingCard = Boolean(
+    selectedPlace || selectedMember || previewPlace || draftPin || loadingPoi
+  );
+
+  const matchingSavedPlaceForPreview = useMemo(() => {
+    if (!previewPlace) return null;
+    const norm = previewPlace.name.trim().toLowerCase();
+    return (
+      places.find((p) => {
+        if (p.name.trim().toLowerCase() === norm) return true;
+        return (
+          Math.abs(p.lat - previewPlace.lat) < 0.00035 &&
+          Math.abs(p.lng - previewPlace.lng) < 0.00035
+        );
+      }) ?? null
+    );
+  }, [previewPlace, places]);
 
   return (
     <div className="relative h-map-safe w-full overflow-hidden bg-canvas">
@@ -644,7 +737,7 @@ export function MapTab() {
               mapId={MAPS_MAP_ID}
               gestureHandling="greedy"
               disableDefaultUI
-              clickableIcons={false}
+              clickableIcons={true}
               onClick={handleMapClick}
               className="w-full h-full"
             >
@@ -652,6 +745,18 @@ export function MapTab() {
                 focusTarget={focusTarget}
                 boundsPoints={selectedDay !== null ? routePath : []}
                 boundsKey={selectedDay !== null ? `day-${selectedDay}-${dayBoundsTrigger}` : ''}
+              />
+              <PoiLookupController
+                request={pendingPoiRequest}
+                onResolved={(preview) => {
+                  setLoadingPoi(false);
+                  setPreviewHoursExpanded(false);
+                  setPreviewPlace(preview);
+                }}
+                onError={() => {
+                  setLoadingPoi(false);
+                  showToast({ message: '無法讀取此地點的詳細資訊', tone: 'error' });
+                }}
               />
 
               {/* Day N Route Dashed Polyline */}
@@ -1134,46 +1239,169 @@ export function MapTab() {
         </div>
       )}
 
-      {/* Places Search Preview Card */}
+      {/* Loading Pill while fetching native Google Maps POI details */}
+      {loadingPoi && !previewPlace && (
+        <div className="absolute left-3 right-3 bottom-[68px] z-[25] max-w-lg mx-auto flex justify-center animate-pop-in">
+          <div className="bg-white rounded-full px-4 py-2.5 shadow-float border border-sea-foam/80 inline-flex items-center gap-2 text-xs font-semibold text-net-blue">
+            <Loader2 className="w-4 h-4 animate-spin" />
+            正在讀取 Google Maps 地點資訊...
+          </div>
+        </div>
+      )}
+
+      {/* Rich Google Maps POI / Search Preview Card */}
       {previewPlace && (
         <div className="absolute left-3 right-3 bottom-[68px] z-[25] max-w-lg mx-auto animate-pop-in">
-          <div className="bg-white rounded-2xl p-4 shadow-float border border-sea-foam/80">
+          <div className="bg-white rounded-2xl p-4 shadow-float border border-sea-foam/80 max-h-[55dvh] overflow-y-auto">
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
-                <span className="inline-block text-[10px] font-semibold px-2 py-0.5 rounded-full bg-sea-foam text-net-blue mb-1">
-                  搜尋預覽 · {previewPlace.area}
-                </span>
-                <h4 className="text-base font-bold text-rock-dark truncate">{previewPlace.name}</h4>
-                <p className="text-xs text-sand-ink mt-0.5 line-clamp-2">{previewPlace.address}</p>
+                <div className="flex items-center gap-1.5 flex-wrap mb-1">
+                  <span
+                    className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
+                      getCategoryMeta(previewPlace.category).badgeBg
+                    } ${getCategoryMeta(previewPlace.category).badgeText}`}
+                  >
+                    {getCategoryMeta(previewPlace.category).label}
+                  </span>
+                  <span className="text-[11px] text-sand-ink">{previewPlace.area}</span>
+                  {previewPlace.openNow !== undefined && (
+                    <span
+                      className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
+                        previewPlace.openNow
+                          ? 'bg-sea-foam text-net-blue'
+                          : 'bg-terracotta/15 text-terracotta-ink'
+                      }`}
+                    >
+                      {previewPlace.openNow ? '營業中' : '目前已打烊'}
+                    </span>
+                  )}
+                </div>
+                <h4 className="text-base font-bold text-rock-dark leading-snug">
+                  {previewPlace.name}
+                </h4>
+                {previewPlace.rating !== undefined && (
+                  <div className="flex items-center gap-1 mt-1 text-xs tabular-nums">
+                    <Star className="w-3.5 h-3.5 fill-[#C99A5B] text-[#C99A5B]" />
+                    <span className="font-bold text-rock-dark">
+                      {previewPlace.rating.toFixed(1)}
+                    </span>
+                    {previewPlace.userRatingsTotal !== undefined && (
+                      <span className="text-sand-ink">
+                        ({previewPlace.userRatingsTotal.toLocaleString()} 則 Google 評價)
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
               <button
                 type="button"
-                onClick={() => setPreviewPlace(null)}
+                onClick={() => {
+                  setPreviewPlace(null);
+                  setPreviewHoursExpanded(false);
+                }}
                 aria-label="關閉預覽"
-                className="p-1.5 text-sand-ink hover:text-rock-dark"
+                className="p-1.5 text-sand-ink hover:text-rock-dark shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="flex gap-2 mt-3">
-              <button
-                type="button"
-                onClick={() => void handleQuickAddPreview(previewPlace)}
-                className="flex-1 py-2.5 px-3 rounded-xl bg-net-blue text-white text-xs font-semibold flex items-center justify-center gap-1.5 shadow-sm"
+
+            {previewPlace.address && (
+              <p className="text-xs text-sand-ink mt-1.5 leading-relaxed">{previewPlace.address}</p>
+            )}
+
+            {previewPlace.weekdayHours && previewPlace.weekdayHours.length > 0 && (
+              <div className="mt-2">
+                <button
+                  type="button"
+                  onClick={() => setPreviewHoursExpanded((v) => !v)}
+                  className="text-xs text-net-blue font-medium inline-flex items-center gap-1 hover:underline"
+                >
+                  <Clock className="w-3.5 h-3.5 shrink-0 text-sea-ink" />
+                  <span>{previewHoursExpanded ? '收合營業時間' : '查看營業時間'}</span>
+                  {previewHoursExpanded ? (
+                    <ChevronUp className="w-3.5 h-3.5" />
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5" />
+                  )}
+                </button>
+                {previewHoursExpanded && (
+                  <ul className="mt-1.5 bg-canvas rounded-xl p-2.5 space-y-1 text-[11px] text-rock-dark/90 tabular-nums">
+                    {previewPlace.weekdayHours.map((line) => (
+                      <li key={line}>{line}</li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+
+            {(previewPlace.phone || isSafeExternalUrl(previewPlace.website)) && (
+              <div className="flex items-center gap-3 mt-2 text-xs flex-wrap">
+                {previewPlace.phone && (
+                  <a
+                    href={`tel:${previewPlace.phone}`}
+                    className="text-sea-ink hover:text-net-blue inline-flex items-center gap-1 tabular-nums"
+                  >
+                    <Phone className="w-3 h-3" />
+                    {previewPlace.phone}
+                  </a>
+                )}
+                {isSafeExternalUrl(previewPlace.website) && (
+                  <a
+                    href={previewPlace.website}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-sea-ink hover:text-net-blue inline-flex items-center gap-1"
+                  >
+                    <Globe className="w-3 h-3" />
+                    官方網站
+                  </a>
+                )}
+              </div>
+            )}
+
+            <div className="flex gap-2 mt-3 flex-wrap">
+              {matchingSavedPlaceForPreview ? (
+                <button
+                  type="button"
+                  onClick={() => selectPin(matchingSavedPlaceForPreview.id)}
+                  className="flex-1 py-2.5 px-3 rounded-xl bg-net-blue text-white text-xs font-semibold flex items-center justify-center gap-1.5 shadow-sm"
+                >
+                  <CheckCircle2 className="w-4 h-4" />
+                  已在口袋名單・檢視詳情
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => void handleQuickAddPreview(previewPlace)}
+                    className="flex-1 py-2.5 px-3 rounded-xl bg-net-blue text-white text-xs font-semibold flex items-center justify-center gap-1.5 shadow-sm"
+                  >
+                    <Plus className="w-4 h-4" />
+                    加入口袋名單
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPlaceModal({ open: true, initial: previewPlace });
+                      setPreviewPlace(null);
+                    }}
+                    className="py-2.5 px-3 rounded-xl bg-canvas border border-sea-foam/70 text-rock-dark text-xs font-semibold"
+                  >
+                    編輯加入
+                  </button>
+                </>
+              )}
+              <a
+                href={previewPlace.googleMapsUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="py-2.5 px-3 rounded-xl bg-sea-foam/70 text-net-blue text-xs font-semibold inline-flex items-center gap-1"
               >
-                <Plus className="w-4 h-4" />
-                一鍵加入口袋名單
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setPlaceModal({ open: true, initial: previewPlace });
-                  setPreviewPlace(null);
-                }}
-                className="py-2.5 px-3 rounded-xl bg-sea-foam/65 text-net-blue text-xs font-semibold"
-              >
-                編輯詳情
-              </button>
+                <Navigation className="w-3.5 h-3.5" />
+                Google Maps
+                <ExternalLink className="w-3 h-3" />
+              </a>
             </div>
           </div>
         </div>

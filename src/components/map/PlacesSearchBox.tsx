@@ -16,6 +16,13 @@ export interface PreviewPlaceData {
   category: PlaceCategory;
   area: string;
   openingHours?: string;
+  weekdayHours?: string[];
+  rating?: number;
+  userRatingsTotal?: number;
+  openNow?: boolean;
+  phone?: string;
+  website?: string;
+  source?: 'search' | 'map_poi';
 }
 
 interface PlacesSearchBoxProps {
@@ -23,7 +30,7 @@ interface PlacesSearchBoxProps {
   onQuickAddManual: () => void;
 }
 
-function inferCategory(types?: string[]): PlaceCategory {
+export function inferCategory(types?: string[]): PlaceCategory {
   if (!types) return 'other';
   if (types.includes('cafe') || types.includes('bakery')) return 'cafe';
   if (
@@ -55,7 +62,7 @@ function inferCategory(types?: string[]): PlaceCategory {
   return 'other';
 }
 
-function inferArea(address: string): string {
+export function inferArea(address: string): string {
   const knownAreas: [RegExp, string][] = [
     [/博多|Hakata/i, '博多'],
     [/天神|Tenjin/i, '天神'],
@@ -73,6 +80,63 @@ function inferArea(address: string): string {
   }
   return '福岡市區';
 }
+
+export function mapPlaceResultToPreview(
+  place: google.maps.places.PlaceResult,
+  fallbackName: string,
+  fallbackAddress: string,
+  source: 'search' | 'map_poi'
+): PreviewPlaceData | null {
+  if (!place.geometry?.location) return null;
+  const lat = place.geometry.location.lat();
+  const lng = place.geometry.location.lng();
+  const name = place.name || fallbackName;
+  const address = place.formatted_address || fallbackAddress;
+  const googleMapsUrl = place.url || buildGoogleMapsSearchUrl(name, lat, lng);
+  const weekdayHours = place.opening_hours?.weekday_text;
+  const openingHours = weekdayHours?.[0] ? weekdayHours.join(' / ') : undefined;
+
+  let openNow: boolean | undefined;
+  try {
+    if (typeof place.opening_hours?.isOpen === 'function') {
+      openNow = place.opening_hours.isOpen();
+    }
+  } catch {
+    openNow = undefined;
+  }
+
+  return {
+    name,
+    address,
+    lat: Number(lat.toFixed(6)),
+    lng: Number(lng.toFixed(6)),
+    googleMapsUrl,
+    category: inferCategory(place.types),
+    area: inferArea(address),
+    openingHours,
+    weekdayHours,
+    rating: typeof place.rating === 'number' ? place.rating : undefined,
+    userRatingsTotal:
+      typeof place.user_ratings_total === 'number' ? place.user_ratings_total : undefined,
+    openNow,
+    phone: place.formatted_phone_number,
+    website: place.website,
+    source,
+  };
+}
+
+export const PLACE_DETAIL_FIELDS = [
+  'name',
+  'formatted_address',
+  'geometry',
+  'url',
+  'types',
+  'opening_hours',
+  'rating',
+  'user_ratings_total',
+  'formatted_phone_number',
+  'website',
+];
 
 export function PlacesSearchBox({
   onPreviewPlace,
@@ -168,41 +232,23 @@ export function PlacesSearchBox({
     placesServiceRef.current.getDetails(
       {
         placeId: prediction.place_id,
-        fields: [
-          'name',
-          'formatted_address',
-          'geometry',
-          'url',
-          'types',
-          'opening_hours',
-        ],
+        fields: PLACE_DETAIL_FIELDS,
       },
       (place, status) => {
-        if (status !== google.maps.places.PlacesServiceStatus.OK || !place?.geometry?.location) {
+        if (status !== google.maps.places.PlacesServiceStatus.OK || !place) {
           return;
         }
-        const lat = place.geometry.location.lat();
-        const lng = place.geometry.location.lng();
-        const name = place.name || prediction.structured_formatting.main_text;
-        const address = place.formatted_address || prediction.description;
-        const googleMapsUrl = place.url || buildGoogleMapsSearchUrl(name, lat, lng);
-        const openingHours = place.opening_hours?.weekday_text?.[0]
-          ? place.opening_hours.weekday_text.join(' / ')
-          : undefined;
+        const preview = mapPlaceResultToPreview(
+          place,
+          prediction.structured_formatting.main_text,
+          prediction.description,
+          'search'
+        );
+        if (!preview) return;
 
-        map?.panTo({ lat, lng });
+        map?.panTo({ lat: preview.lat, lng: preview.lng });
         map?.setZoom(16);
-
-        onPreviewPlace({
-          name,
-          address,
-          lat,
-          lng,
-          googleMapsUrl,
-          category: inferCategory(place.types),
-          area: inferArea(address),
-          openingHours,
-        });
+        onPreviewPlace(preview);
       }
     );
   };
