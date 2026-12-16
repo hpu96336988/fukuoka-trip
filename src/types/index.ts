@@ -11,6 +11,7 @@ export interface Place {
   lng: number;
   address?: string;
   googleMapsUrl: string;
+  bookingUrl?: string;
   openingHours?: string;
   isRainyBackup: boolean;
   notes: string;
@@ -19,14 +20,25 @@ export interface Place {
   createdAt: number;
 }
 
+export interface ItineraryPlan {
+  id: string;
+  name: string;
+  description?: string;
+  daysCount: number;
+  createdBy: string;
+  createdAt: number;
+}
+
 export interface ItineraryItem {
   id: string;
+  planId?: string;
   day: number;
   order: number;
   time?: string;
   placeId?: string;
   customTitle?: string;
   transportNote?: string;
+  bookingUrl?: string;
   isBooked: boolean;
   updatedBy: string;
   updatedAt: number;

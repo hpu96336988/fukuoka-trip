@@ -21,6 +21,7 @@ import {
   Crosshair,
   Download,
   ExternalLink,
+  FolderKanban,
   Globe,
   Heart,
   Loader2,
@@ -53,12 +54,14 @@ import {
   isSafeExternalUrl,
   PLACE_CATEGORIES,
   type ItineraryItem,
+  type ItineraryPlan,
   type Place,
   type PlaceCategory,
   type TripMember,
 } from '../../types';
 import { ImportPlacesModal } from './ImportPlacesModal';
 import { ItineraryFormModal } from './ItineraryFormModal';
+import { DEFAULT_LEGACY_PLAN_ID, ItineraryPlanModal } from './ItineraryPlanModal';
 import {
   distanceMeters,
   formatDistance,
@@ -233,15 +236,28 @@ export function MapTab() {
   const {
     items: itinerary,
     addItem: addItinerary,
+    batchAddItems: batchAddItinerary,
     updateItem: updateItinerary,
     deleteItem: deleteItinerary,
   } = useFirestoreCollection<ItineraryItem>('itinerary', (a, b) =>
     a.day !== b.day ? a.day - b.day : a.order - b.order
   );
 
+  const {
+    items: itineraryPlans,
+    addItem: addItineraryPlan,
+    updateItem: updateItineraryPlan,
+    deleteItem: deleteItineraryPlan,
+  } = useFirestoreCollection<ItineraryPlan>('itineraryPlans', (a, b) => a.createdAt - b.createdAt);
+
   // Filter & navigation state
+  const [activePlanId, setActivePlanId] = useState<string | null>(null);
   const [selectedDay, setSelectedDay] = useState<number | null>(null);
   const [extraDays, setExtraDays] = useState<number>(3);
+  const [planModal, setPlanModal] = useState<{ open: boolean; tab: 'manage' | 'import' }>({
+    open: false,
+    tab: 'manage',
+  });
   const [regionScope, setRegionScope] = useState<RegionScope>('all');
   const [categoryFilter, setCategoryFilter] = useState<PlaceCategory | 'all'>('all');
   const [rainyOnly, setRainyOnly] = useState<boolean>(false);
@@ -309,10 +325,36 @@ export function MapTab() {
     user?.email?.split('@')[0] ||
     '旅伴';
 
+  const hasLegacyItems = useMemo(
+    () => itinerary.some((item) => !item.planId || item.planId === DEFAULT_LEGACY_PLAN_ID),
+    [itinerary]
+  );
+
+  const activePlan = useMemo(
+    () => itineraryPlans.find((p) => p.id === activePlanId) ?? null,
+    [itineraryPlans, activePlanId]
+  );
+
+  const activePlanName = useMemo(() => {
+    if (!activePlanId) return '';
+    if (activePlan) return activePlan.name;
+    return itineraryPlans.length === 0 ? '每日行程' : '預設行程';
+  }, [activePlanId, activePlan, itineraryPlans.length]);
+
+  const planItinerary = useMemo(() => {
+    if (!activePlanId) return [];
+    return itinerary.filter(
+      (item) => (item.planId ?? DEFAULT_LEGACY_PLAN_ID) === activePlanId
+    );
+  }, [itinerary, activePlanId]);
+
   const daysCount = useMemo(() => {
-    const maxFromDb = itinerary.reduce((max, item) => Math.max(max, item.day), 0);
+    const maxFromDb = planItinerary.reduce((max, item) => Math.max(max, item.day), 0);
+    if (activePlan) {
+      return Math.max(1, activePlan.daysCount, maxFromDb);
+    }
     return Math.max(3, extraDays, maxFromDb);
-  }, [itinerary, extraDays]);
+  }, [planItinerary, activePlan, extraDays]);
 
   const placeById = useMemo(() => {
     const map = new Map<string, Place>();
@@ -342,11 +384,11 @@ export function MapTab() {
   }, [places, regionScope, categoryFilter, rainyOnly, listKeyword]);
 
   const dayItems = useMemo(() => {
-    if (selectedDay === null) return [];
-    return itinerary
+    if (selectedDay === null || !activePlanId) return [];
+    return planItinerary
       .filter((item) => item.day === selectedDay)
       .sort((a, b) => a.order - b.order);
-  }, [itinerary, selectedDay]);
+  }, [planItinerary, selectedDay, activePlanId]);
 
   const dayStopsWithCoords = useMemo(() => {
     const stops: { item: ItineraryItem; place: Place; seq: number }[] = [];
@@ -583,6 +625,100 @@ export function MapTab() {
     });
   };
 
+  const handleSelectPlan = (planId: string, dayToOpen = 1) => {
+    setActivePlanId(planId);
+    setSelectedDay(dayToOpen);
+    setDayBoundsTrigger((t) => t + 1);
+    setSelectedPlaceId(null);
+    setSelectedMemberUid(null);
+    setPreviewPlace(null);
+    setDraftPin(null);
+  };
+
+  const handleAddDayToCurrentPlan = async () => {
+    const nextDay = daysCount + 1;
+    if (activePlan) {
+      try {
+        await updateItineraryPlan(activePlan.id, { daysCount: nextDay });
+        setSelectedDay(nextDay);
+        showToast({ message: `已新增 Day ${nextDay}`, tone: 'success' });
+      } catch {
+        showToast({ message: '新增天數失敗，請稍後再試', tone: 'error' });
+      }
+    } else {
+      setExtraDays((prev) => Math.max(prev, daysCount) + 1);
+      setSelectedDay(nextDay);
+    }
+  };
+
+  const handleDuplicatePlan = async (
+    sourcePlanId: string,
+    sourceName: string,
+    sourceDaysCount: number
+  ) => {
+    try {
+      const now = Date.now();
+      const newPlanId = await addItineraryPlan({
+        name: `${sourceName}（複製）`,
+        daysCount: sourceDaysCount,
+        createdBy: currentUserName,
+        createdAt: now,
+      });
+      if (!newPlanId) return;
+      const sourceItems = itinerary.filter(
+        (it) => (it.planId ?? DEFAULT_LEGACY_PLAN_ID) === sourcePlanId
+      );
+      if (sourceItems.length > 0) {
+        await batchAddItinerary(
+          sourceItems.map((it) => ({
+            planId: newPlanId,
+            day: it.day,
+            order: it.order,
+            time: it.time,
+            placeId: it.placeId,
+            customTitle: it.customTitle,
+            transportNote: it.transportNote,
+            bookingUrl: it.bookingUrl,
+            isBooked: it.isBooked,
+            updatedBy: currentUserName,
+            updatedAt: now,
+          }))
+        );
+      }
+      handleSelectPlan(newPlanId, 1);
+      showToast({ message: `已複製為「${sourceName}（複製）」`, tone: 'success' });
+    } catch {
+      showToast({ message: '複製方案失敗，請稍後再試', tone: 'error' });
+    }
+  };
+
+  const handleDeletePlan = async (plan: ItineraryPlan) => {
+    const linkedStops = itinerary.filter((it) => it.planId === plan.id);
+    const ok = await confirm({
+      title: `刪除方案「${plan.name}」？`,
+      description:
+        linkedStops.length > 0
+          ? `將一併移除此方案內的 ${linkedStops.length} 筆每日行程（不會刪除口袋名單中的地點）。`
+          : '確定要刪除此行程方案嗎？',
+      confirmLabel: '刪除方案',
+      destructive: true,
+    });
+    if (!ok) return;
+    try {
+      if (linkedStops.length > 0) {
+        await Promise.all(linkedStops.map((it) => deleteItinerary(it.id)));
+      }
+      await deleteItineraryPlan(plan.id);
+      if (activePlanId === plan.id) {
+        setActivePlanId(null);
+        setSelectedDay(null);
+      }
+      showToast({ message: `已刪除方案「${plan.name}」`, tone: 'info' });
+    } catch {
+      showToast({ message: '刪除方案失敗，請稍後再試', tone: 'error' });
+    }
+  };
+
   const handleQuickAddPreview = async (preview: PreviewPlaceData) => {
     try {
       const newId = await addPlace({
@@ -593,6 +729,7 @@ export function MapTab() {
         lng: preview.lng,
         address: preview.address,
         googleMapsUrl: preview.googleMapsUrl,
+        bookingUrl: preview.website,
         openingHours: preview.openingHours,
         isRainyBackup: false,
         notes: '',
@@ -749,7 +886,11 @@ export function MapTab() {
               <MapController
                 focusTarget={focusTarget}
                 boundsPoints={selectedDay !== null ? routePath : []}
-                boundsKey={selectedDay !== null ? `day-${selectedDay}-${dayBoundsTrigger}` : ''}
+                boundsKey={
+                  selectedDay !== null && activePlanId
+                    ? `plan-${activePlanId}-day-${selectedDay}-${dayBoundsTrigger}`
+                    : ''
+                }
               />
               <PoiLookupController
                 request={pendingPoiRequest}
@@ -940,17 +1081,18 @@ export function MapTab() {
                 )}
               </div>
 
-              {/* Row 3: Mode & Day Filter Pills */}
+              {/* Row 3: Pocket List & Multi-Plan Selector Pills */}
               <div className="pointer-events-auto flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
                 <button
                   type="button"
                   onClick={() => {
+                    setActivePlanId(null);
                     setSelectedDay(null);
                     setSelectedPlaceId(null);
                     setDraftPin(null);
                   }}
                   className={`shrink-0 px-3 py-1.5 rounded-full text-xs font-semibold shadow-card border transition ${
-                    selectedDay === null
+                    activePlanId === null
                       ? 'bg-net-blue text-white border-net-blue'
                       : 'bg-white/95 text-rock-dark border-sea-foam/70'
                   }`}
@@ -958,40 +1100,102 @@ export function MapTab() {
                   全部口袋名單 ({places.length})
                 </button>
 
-                {Array.from({ length: daysCount }, (_, i) => i + 1).map((d) => (
+                {(itineraryPlans.length === 0 || hasLegacyItems) && (
                   <button
-                    key={d}
                     type="button"
-                    onClick={() => {
-                      setSelectedDay(d);
-                      setDayBoundsTrigger((t) => t + 1);
-                      setSelectedPlaceId(null);
-                      setPreviewPlace(null);
-                      setDraftPin(null);
-                    }}
-                    className={`shrink-0 px-3 py-1.5 rounded-full text-xs font-semibold shadow-card border transition ${
-                      selectedDay === d
+                    onClick={() => handleSelectPlan(DEFAULT_LEGACY_PLAN_ID, 1)}
+                    className={`shrink-0 px-3 py-1.5 rounded-full text-xs font-semibold shadow-card border transition inline-flex items-center gap-1 ${
+                      activePlanId === DEFAULT_LEGACY_PLAN_ID
                         ? 'bg-net-blue text-white border-net-blue'
                         : 'bg-white/95 text-rock-dark border-sea-foam/70'
                     }`}
                   >
-                    Day {d}
+                    <FolderKanban className="w-3.5 h-3.5" />
+                    {itineraryPlans.length === 0 ? '每日行程' : '預設行程'}
+                  </button>
+                )}
+
+                {itineraryPlans.map((plan) => (
+                  <button
+                    key={plan.id}
+                    type="button"
+                    onClick={() => handleSelectPlan(plan.id, 1)}
+                    className={`shrink-0 px-3 py-1.5 rounded-full text-xs font-semibold shadow-card border transition inline-flex items-center gap-1 ${
+                      activePlanId === plan.id
+                        ? 'bg-net-blue text-white border-net-blue'
+                        : 'bg-white/95 text-rock-dark border-sea-foam/70'
+                    }`}
+                  >
+                    <FolderKanban className="w-3.5 h-3.5" />
+                    <span className="max-w-[140px] truncate">{plan.name}</span>
                   </button>
                 ))}
 
                 <button
                   type="button"
-                  onClick={() => setExtraDays((prev) => Math.max(prev, daysCount) + 1)}
+                  onClick={() => setPlanModal({ open: true, tab: 'manage' })}
                   className="shrink-0 px-2.5 py-1.5 rounded-full text-xs font-medium bg-white/92 text-net-blue border border-sea-foam/70 shadow-card hover:bg-sea-foam/60 transition inline-flex items-center gap-1"
-                  title="新增一天行程"
+                  title="新增、管理或匯入行程方案"
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  天數
+                  方案
                 </button>
               </div>
 
-              {/* Row 4: Region, Category & Rainy Backup Pills (Pocket List mode) */}
-              {selectedDay === null && (
+              {/* Row 4A: Day 1..N Pills (shown when an itinerary plan is selected) */}
+              {activePlanId !== null && selectedDay !== null && (
+                <div className="pointer-events-auto flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 animate-fade-in">
+                  {Array.from({ length: daysCount }, (_, i) => i + 1).map((d) => {
+                    const dayCount = planItinerary.filter((it) => it.day === d).length;
+                    return (
+                      <button
+                        key={d}
+                        type="button"
+                        onClick={() => {
+                          setSelectedDay(d);
+                          setDayBoundsTrigger((t) => t + 1);
+                          setSelectedPlaceId(null);
+                          setPreviewPlace(null);
+                          setDraftPin(null);
+                        }}
+                        className={`shrink-0 px-2.5 py-1 rounded-full text-[11px] font-semibold border transition tabular-nums ${
+                          selectedDay === d
+                            ? 'bg-sea-foam text-net-blue border-net-blue/40 shadow-card'
+                            : 'bg-white/92 text-rock-dark border-sea-foam/70'
+                        }`}
+                      >
+                        Day {d}
+                        {dayCount > 0 && (
+                          <span className="ml-1 opacity-75">({dayCount})</span>
+                        )}
+                      </button>
+                    );
+                  })}
+
+                  <button
+                    type="button"
+                    onClick={() => void handleAddDayToCurrentPlan()}
+                    className="shrink-0 px-2.5 py-1 rounded-full text-[11px] font-medium bg-white/92 text-net-blue border border-sea-foam/70 hover:bg-sea-foam/60 transition inline-flex items-center gap-0.5"
+                    title="新增一天行程"
+                  >
+                    <Plus className="w-3 h-3" />
+                    天數
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setPlanModal({ open: true, tab: 'manage' })}
+                    className="shrink-0 px-2.5 py-1 rounded-full text-[11px] font-medium bg-white/92 text-sand-ink border border-sea-foam/70 hover:text-net-blue transition inline-flex items-center gap-1"
+                    title="管理或匯入行程方案"
+                  >
+                    <FolderKanban className="w-3 h-3" />
+                    管理
+                  </button>
+                </div>
+              )}
+
+              {/* Row 4B: Region, Category & Rainy Backup Pills (Pocket List mode) */}
+              {activePlanId === null && (
                 <div className="pointer-events-auto flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
                   {hasNonFukuokaPlaces && (
                     <>
@@ -1144,38 +1348,80 @@ export function MapTab() {
             <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
               <button
                 type="button"
-                onClick={() => setSelectedDay(null)}
+                onClick={() => {
+                  setActivePlanId(null);
+                  setSelectedDay(null);
+                }}
                 className={`shrink-0 px-3 py-1.5 rounded-full text-xs font-semibold border ${
-                  selectedDay === null
+                  activePlanId === null
                     ? 'bg-net-blue text-white border-net-blue'
                     : 'bg-white text-rock-dark border-sea-foam/70'
                 }`}
               >
                 全部口袋名單 ({places.length})
               </button>
-              {Array.from({ length: daysCount }, (_, i) => i + 1).map((d) => (
+              {(itineraryPlans.length === 0 || hasLegacyItems) && (
                 <button
-                  key={d}
                   type="button"
-                  onClick={() => setSelectedDay(d)}
+                  onClick={() => handleSelectPlan(DEFAULT_LEGACY_PLAN_ID, 1)}
                   className={`shrink-0 px-3 py-1.5 rounded-full text-xs font-semibold border ${
-                    selectedDay === d
+                    activePlanId === DEFAULT_LEGACY_PLAN_ID
                       ? 'bg-net-blue text-white border-net-blue'
                       : 'bg-white text-rock-dark border-sea-foam/70'
                   }`}
                 >
-                  Day {d}
+                  {itineraryPlans.length === 0 ? '每日行程' : '預設行程'}
+                </button>
+              )}
+              {itineraryPlans.map((plan) => (
+                <button
+                  key={plan.id}
+                  type="button"
+                  onClick={() => handleSelectPlan(plan.id, 1)}
+                  className={`shrink-0 px-3 py-1.5 rounded-full text-xs font-semibold border ${
+                    activePlanId === plan.id
+                      ? 'bg-net-blue text-white border-net-blue'
+                      : 'bg-white text-rock-dark border-sea-foam/70'
+                  }`}
+                >
+                  {plan.name}
                 </button>
               ))}
               <button
                 type="button"
-                onClick={() => setExtraDays((prev) => Math.max(prev, daysCount) + 1)}
+                onClick={() => setPlanModal({ open: true, tab: 'manage' })}
                 className="shrink-0 px-2.5 py-1.5 rounded-full text-xs bg-white text-net-blue border border-sea-foam/70 inline-flex items-center gap-1"
               >
                 <Plus className="w-3.5 h-3.5" />
-                天數
+                方案
               </button>
             </div>
+            {activePlanId !== null && selectedDay !== null && (
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                {Array.from({ length: daysCount }, (_, i) => i + 1).map((d) => (
+                  <button
+                    key={d}
+                    type="button"
+                    onClick={() => setSelectedDay(d)}
+                    className={`shrink-0 px-2.5 py-1 rounded-full text-xs font-semibold border ${
+                      selectedDay === d
+                        ? 'bg-sea-foam text-net-blue border-net-blue/40'
+                        : 'bg-white text-rock-dark border-sea-foam/70'
+                    }`}
+                  >
+                    Day {d}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => void handleAddDayToCurrentPlan()}
+                  className="shrink-0 px-2.5 py-1 rounded-full text-xs bg-white text-net-blue border border-sea-foam/70 inline-flex items-center gap-1"
+                >
+                  <Plus className="w-3 h-3" />
+                  天數
+                </button>
+              </div>
+            )}
 
             <div className="mt-2 bg-white/95 rounded-2xl p-5 border border-sea-foam/70 shadow-card">
               <div className="flex items-start gap-3">
@@ -1615,6 +1861,19 @@ export function MapTab() {
                 <ExternalLink className="w-3 h-3" />
               </a>
 
+              {isSafeExternalUrl(selectedPlace.bookingUrl) && (
+                <a
+                  href={selectedPlace.bookingUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-3 py-2 rounded-xl bg-shell-purple/40 text-rock-dark text-xs font-semibold inline-flex items-center gap-1"
+                >
+                  <Globe className="w-3.5 h-3.5 text-net-blue" />
+                  訂位／官網
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              )}
+
               <div className="ml-auto flex items-center gap-1">
                 <button
                   type="button"
@@ -1669,7 +1928,9 @@ export function MapTab() {
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
               <h2 className="text-sm font-bold text-rock-dark truncate">
-                {selectedDay === null ? '口袋名單' : `Day ${selectedDay} 行程表`}
+                {selectedDay === null
+                  ? '口袋名單'
+                  : `${activePlanName} · Day ${selectedDay}`}
               </h2>
               <span className="text-[11px] px-2 py-0.5 rounded-full bg-sea-foam/75 text-net-blue font-semibold tabular-nums shrink-0">
                 {selectedDay === null ? filteredPlaces.length : dayItems.length} 筆
@@ -1996,6 +2257,19 @@ export function MapTab() {
                                   導航
                                 </a>
                               )}
+
+                              {isSafeExternalUrl(item.bookingUrl || linkedPlace?.bookingUrl) && (
+                                <a
+                                  href={item.bookingUrl || linkedPlace?.bookingUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-[11px] font-semibold text-net-blue bg-sea-foam/65 px-2 py-0.5 rounded-full inline-flex items-center gap-1 hover:bg-sea-foam transition"
+                                >
+                                  <Globe className="w-3 h-3" />
+                                  訂位／官網
+                                  <ExternalLink className="w-2.5 h-2.5" />
+                                </a>
+                              )}
                             </div>
                           </div>
 
@@ -2117,6 +2391,11 @@ export function MapTab() {
       {/* Itinerary Add/Edit Modal */}
       {itineraryModal.open && (
         <ItineraryFormModal
+          planName={
+            activePlanName ||
+            itineraryPlans[0]?.name ||
+            '每日行程'
+          }
           daysCount={daysCount}
           places={places}
           defaultDay={selectedDay ?? 1}
@@ -2124,23 +2403,35 @@ export function MapTab() {
           isEdit={Boolean(itineraryModal.editId)}
           onClose={() => setItineraryModal({ open: false })}
           onSave={async (data) => {
+            const targetPlanId =
+              activePlanId ?? itineraryPlans[0]?.id ?? DEFAULT_LEGACY_PLAN_ID;
+            const targetPlanItems = itinerary.filter(
+              (i) => (i.planId ?? DEFAULT_LEGACY_PLAN_ID) === targetPlanId
+            );
             try {
               if (itineraryModal.editId) {
                 const prevItem = itinerary.find((i) => i.id === itineraryModal.editId);
+                const itemPlanId = prevItem?.planId ?? targetPlanId;
                 const movedDay = prevItem && prevItem.day !== data.day;
                 const nextOrder = movedDay
                   ? itinerary
-                      .filter((i) => i.day === data.day)
+                      .filter(
+                        (i) =>
+                          (i.planId ?? DEFAULT_LEGACY_PLAN_ID) === itemPlanId &&
+                          i.day === data.day
+                      )
                       .reduce((m, i) => Math.max(m, i.order), -1) + 1
                   : prevItem?.order ?? 0;
 
                 await updateItinerary(itineraryModal.editId, {
                   ...data,
+                  planId: itemPlanId,
                   order: nextOrder,
                   updatedBy: currentUserName,
                   updatedAt: Date.now(),
                 });
                 if (movedDay) {
+                  setActivePlanId(itemPlanId);
                   setSelectedDay(data.day);
                   setDayBoundsTrigger((t) => t + 1);
                   showToast({ message: `已移至 Day ${data.day}`, tone: 'success' });
@@ -2148,15 +2439,17 @@ export function MapTab() {
                   showToast({ message: '已更新行程項目', tone: 'success' });
                 }
               } else {
-                const existingDayItems = itinerary.filter((i) => i.day === data.day);
+                const existingDayItems = targetPlanItems.filter((i) => i.day === data.day);
                 const nextOrder =
                   existingDayItems.reduce((m, i) => Math.max(m, i.order), -1) + 1;
                 await addItinerary({
                   ...data,
+                  planId: targetPlanId,
                   order: nextOrder,
                   updatedBy: currentUserName,
                   updatedAt: Date.now(),
                 });
+                setActivePlanId(targetPlanId);
                 setSelectedDay(data.day);
                 setDayBoundsTrigger((t) => t + 1);
                 showToast({ message: `已排入 Day ${data.day}`, tone: 'success' });
@@ -2165,6 +2458,38 @@ export function MapTab() {
               showToast({ message: '儲存行程失敗，請稍後再試', tone: 'error' });
             }
           }}
+        />
+      )}
+
+      {/* Multi-Plan Itinerary Manager & JSON Importer */}
+      {planModal.open && (
+        <ItineraryPlanModal
+          plans={itineraryPlans}
+          hasLegacyItems={hasLegacyItems}
+          activePlanId={activePlanId}
+          places={places}
+          itinerary={itinerary}
+          currentUserName={currentUserName}
+          currentUserUid={user?.uid}
+          initialTab={planModal.tab}
+          onSelectPlan={(pid, day) => handleSelectPlan(pid, day ?? 1)}
+          onCreatePlan={async (data) => {
+            const id = await addItineraryPlan(data);
+            showToast({ message: `已建立行程方案「${data.name}」`, tone: 'success' });
+            return id;
+          }}
+          onUpdatePlan={async (id, data) => {
+            await updateItineraryPlan(id, data);
+            showToast({ message: '已更新行程方案', tone: 'success' });
+          }}
+          onDeletePlan={handleDeletePlan}
+          onDuplicatePlan={handleDuplicatePlan}
+          onImported={(newPlanId, summary) => {
+            handleSelectPlan(newPlanId, 1);
+            openSheet();
+            showToast({ message: summary, tone: 'success' });
+          }}
+          onClose={() => setPlanModal({ open: false, tab: 'manage' })}
         />
       )}
 

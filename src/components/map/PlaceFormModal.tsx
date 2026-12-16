@@ -20,6 +20,7 @@ interface PlaceFormModalProps {
     lng: number;
     address?: string;
     googleMapsUrl: string;
+    bookingUrl?: string;
     openingHours?: string;
     isRainyBackup: boolean;
     notes: string;
@@ -39,6 +40,7 @@ export function PlaceFormModal({
   const [lng, setLng] = useState(String(initialPlace?.lng ?? FUKUOKA_CENTER.lng));
   const [address, setAddress] = useState(initialPlace?.address ?? '');
   const [googleMapsUrl, setGoogleMapsUrl] = useState(initialPlace?.googleMapsUrl ?? '');
+  const [bookingUrl, setBookingUrl] = useState(initialPlace?.bookingUrl ?? '');
   const [openingHours, setOpeningHours] = useState(initialPlace?.openingHours ?? '');
   const [isRainyBackup, setIsRainyBackup] = useState(Boolean(initialPlace?.isRainyBackup));
   const [notes, setNotes] = useState(initialPlace?.notes ?? '');
@@ -64,6 +66,7 @@ export function PlaceFormModal({
         lng: finalLng,
         address: address.trim() || undefined,
         googleMapsUrl: finalUrl,
+        bookingUrl: bookingUrl.trim() || undefined,
         openingHours: openingHours.trim() || undefined,
         isRainyBackup,
         notes: notes.trim(),
@@ -200,6 +203,19 @@ export function PlaceFormModal({
               value={googleMapsUrl}
               onChange={(e) => setGoogleMapsUrl(e.target.value)}
               placeholder="https://maps.google.com/..."
+              className="w-full px-3 py-2 rounded-xl bg-canvas border border-sea-foam/70 text-base sm:text-xs text-rock-dark outline-none focus:border-net-blue"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-sand-ink mb-1">
+              訂位／官網連結（選填）
+            </label>
+            <input
+              type="url"
+              value={bookingUrl}
+              onChange={(e) => setBookingUrl(e.target.value)}
+              placeholder="https://...（餐廳官網、HotPepper、Tabelog 等）"
               className="w-full px-3 py-2 rounded-xl bg-canvas border border-sea-foam/70 text-base sm:text-xs text-rock-dark outline-none focus:border-net-blue"
             />
           </div>

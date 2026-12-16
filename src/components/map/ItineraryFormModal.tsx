@@ -1,8 +1,9 @@
-import { Calendar, Check, CheckCircle2, Search, Train, X } from 'lucide-react';
+import { Calendar, Check, CheckCircle2, Globe, Search, Train, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { getCategoryMeta, type ItineraryItem, type Place } from '../../types';
 
 interface ItineraryFormModalProps {
+  planName?: string;
   daysCount: number;
   places: Place[];
   defaultDay: number;
@@ -15,11 +16,13 @@ interface ItineraryFormModalProps {
     placeId?: string;
     customTitle?: string;
     transportNote?: string;
+    bookingUrl?: string;
     isBooked: boolean;
   }) => Promise<void>;
 }
 
 export function ItineraryFormModal({
+  planName,
   daysCount,
   places,
   defaultDay,
@@ -42,6 +45,7 @@ export function ItineraryFormModal({
   const [customTitle, setCustomTitle] = useState<string>(initialItem?.customTitle ?? '');
   const [time, setTime] = useState<string>(initialItem?.time ?? '');
   const [transportNote, setTransportNote] = useState<string>(initialItem?.transportNote ?? '');
+  const [bookingUrl, setBookingUrl] = useState<string>(initialItem?.bookingUrl ?? '');
   const [isBooked, setIsBooked] = useState<boolean>(Boolean(initialItem?.isBooked));
   const [saving, setSaving] = useState(false);
 
@@ -64,6 +68,7 @@ export function ItineraryFormModal({
         placeId: mode === 'place' ? placeId : undefined,
         customTitle: mode === 'custom' ? customTitle.trim() : undefined,
         transportNote: transportNote.trim() || undefined,
+        bookingUrl: bookingUrl.trim() || undefined,
         isBooked,
       });
       onClose();
@@ -85,10 +90,15 @@ export function ItineraryFormModal({
         className="relative w-full max-w-lg bg-white rounded-t-[28px] sm:rounded-3xl p-5 pb-sheet-safe sm:pb-6 max-h-[90dvh] overflow-y-auto shadow-sheet animate-sheet-up"
       >
         <div className="flex items-center justify-between mb-4">
-          <h3 className="text-lg font-bold text-rock-dark flex items-center gap-2">
-            <Calendar className="w-5 h-5 text-net-blue" />
-            {isEdit ? '編輯行程項目' : '排入每日行程'}
-          </h3>
+          <div className="min-w-0">
+            <h3 className="text-lg font-bold text-rock-dark flex items-center gap-2">
+              <Calendar className="w-5 h-5 text-net-blue shrink-0" />
+              {isEdit ? '編輯行程項目' : '排入每日行程'}
+            </h3>
+            {planName && (
+              <p className="text-[11px] text-sand-ink mt-0.5 truncate">目前方案：{planName}</p>
+            )}
+          </div>
           <button
             type="button"
             onClick={onClose}
@@ -240,6 +250,20 @@ export function ItineraryFormModal({
               onChange={(e) => setTransportNote(e.target.value)}
               placeholder="例如：空港線 2 站約 5 分鐘，出口西 6"
               className="w-full px-3.5 py-2.5 rounded-xl bg-canvas border border-sea-foam/70 text-base sm:text-sm text-rock-dark outline-none focus:border-net-blue"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-sand-ink mb-1 flex items-center gap-1">
+              <Globe className="w-3.5 h-3.5 text-sea-ink" />
+              訂位／相關連結（選填，留空會沿用地點連結）
+            </label>
+            <input
+              type="url"
+              value={bookingUrl}
+              onChange={(e) => setBookingUrl(e.target.value)}
+              placeholder="https://...（訂位頁、官網或票券連結）"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-canvas border border-sea-foam/70 text-base sm:text-xs text-rock-dark outline-none focus:border-net-blue"
             />
           </div>
 

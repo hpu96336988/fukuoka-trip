@@ -17,6 +17,7 @@ import { db } from '../lib/firebase';
 export type CollectionName =
   | 'places'
   | 'itinerary'
+  | 'itineraryPlans'
   | 'checklists'
   | 'expenses'
   | 'shopping'
