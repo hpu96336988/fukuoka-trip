@@ -52,6 +52,8 @@ export interface ChecklistItem {
   scope: ChecklistScope;
   ownerUid?: string;
   category: string;
+  dueHint?: string;
+  effortHint?: string;
   isDone: boolean;
   completedBy?: string;
   createdAt: number;
@@ -173,7 +175,15 @@ export const PLACE_CATEGORIES: {
   },
 ];
 
-export const CHECKLIST_CATEGORIES = ['證件', '預約', '衣物', '電器', '其他'] as const;
+export const CHECKLIST_CATEGORIES = [
+  '證件',
+  '預約',
+  '金融',
+  '網路',
+  '衣物',
+  '電器',
+  '其他',
+] as const;
 
 export const EXPENSE_CATEGORIES = ['餐飲', '交通', '住宿', '購物', '門票', '其他'] as const;
 
@@ -223,21 +233,227 @@ export const DEFAULT_JP_CARDS: PresetJpCard[] = [
   },
 ];
 
-export const STARTER_SHARED_CHECKLIST: { title: string; category: string }[] = [
-  { title: '填寫 Visit Japan Web（入境審查與海關申報）', category: '證件' },
-  { title: '確認去回程機票與電子登機證', category: '預約' },
-  { title: '確認福岡飯店訂房編號與入住時間', category: '預約' },
-  { title: '購買日本 eSIM / 確認漫遊方案', category: '電器' },
-  { title: '預約熱門餐廳或特色列車（如由布院之森）', category: '預約' },
-  { title: '兌換日幣現金＆綁定西瓜卡 / ICOCA', category: '其他' },
+export interface StarterChecklistEntry {
+  title: string;
+  category: string;
+  dueHint: string;
+  effortHint: string;
+}
+
+export const STARTER_SHARED_CHECKLIST: StarterChecklistEntry[] = [
+  {
+    title: '檢查兩人護照效期是否大於 6 個月（不足請立即辦理換發）',
+    category: '證件',
+    dueHint: '現在立刻',
+    effortHint: '檢查 1 分鐘；換發需 10–14 工作天',
+  },
+  {
+    title: '核對去回程機票姓名拼音、日期、起降航廈與行李限重',
+    category: '預約',
+    dueHint: '出發前 4–6 週',
+    effortHint: '約 10 分鐘',
+  },
+  {
+    title: '預約熱門餐廳（活烏賊料亭、牛腸鍋、燒鳥／居酒屋、特色咖啡等）',
+    category: '預約',
+    dueHint: '出發前 3–4 週',
+    effortHint: '約 1 小時',
+  },
+  {
+    title: '確認是否加購回程託運行李額度（伴手禮如羊羹較重）',
+    category: '預約',
+    dueHint: '出發前 2–3 週',
+    effortHint: '約 10 分鐘',
+  },
+  {
+    title: '投保海外旅平險＋旅遊不便險（班機延誤、行李遺失、海外突發疾病）',
+    category: '金融',
+    dueHint: '出發前 1–2 週',
+    effortHint: '線上約 15 分鐘（最晚起飛前 1 天）',
+  },
+  {
+    title: '購買日本上網 eSIM / 實體 SIM 卡或申請原門號漫遊',
+    category: '網路',
+    dueHint: '出發前 1–2 週',
+    effortHint: '約 15 分鐘（實體卡需 3–5 天寄送）',
+  },
+  {
+    title: '兌換日幣現金（傳統市場、屋台、部分老店只收現金）',
+    category: '金融',
+    dueHint: '出發前 1 週',
+    effortHint: '臨櫃／外幣 ATM 約 30 分鐘',
+  },
+  {
+    title: '預約去程＆回程機場交通（清晨班機需特別確認機場接送或首班車）',
+    category: '預約',
+    dueHint: '出發前 1 週',
+    effortHint: '約 15 分鐘',
+  },
+  {
+    title: '確認飯店入住／退房時間、是否可免費寄放行李與訂房編號',
+    category: '預約',
+    dueHint: '出發前 1 週',
+    effortHint: '約 10 分鐘',
+  },
+  {
+    title: '預購景點票券或交通券（如太宰府／特色列車／團隊景點）',
+    category: '預約',
+    dueHint: '出發前 1–2 週',
+    effortHint: '約 20 分鐘',
+  },
+  {
+    title: '準備共同公用物品：折疊行李袋、電子行李秤、轉接／多孔快充頭',
+    category: '其他',
+    dueHint: '出發前 1 週',
+    effortHint: '網購需 2–4 天',
+  },
+  {
+    title: '準備常備藥包（感冒藥、腸胃藥、止痛藥、OK 繃、暈車藥）',
+    category: '其他',
+    dueHint: '出發前 1 週',
+    effortHint: '採買約 30 分鐘',
+  },
+  {
+    title: '填寫 Visit Japan Web（入境審查＋海關申報）並截圖 QR Code',
+    category: '證件',
+    dueHint: '出發前 3–7 天',
+    effortHint: '約 15–20 分鐘（每人皆須填寫）',
+  },
+  {
+    title: '下載離線 Google Maps 福岡地圖與常用 App（Google 翻譯、乘換案內、GO 計程車）',
+    category: '網路',
+    dueHint: '出發前 2–3 天',
+    effortHint: '約 10 分鐘',
+  },
+  {
+    title: '辦理去程航空公司線上報到＆儲存電子登機證／行程單離線檔',
+    category: '預約',
+    dueHint: '出發前 24–48 小時',
+    effortHint: '約 10 分鐘',
+  },
+  {
+    title: '再次確認當地 5 天天氣預報與熱門餐廳當天是否營業／訂位無誤',
+    category: '其他',
+    dueHint: '出發前 1–2 天',
+    effortHint: '約 10 分鐘',
+  },
+  {
+    title: '出門前檢查：關瓦斯、拔除不必要插頭、倒垃圾、鎖門窗',
+    category: '其他',
+    dueHint: '出發當天',
+    effortHint: '約 5 分鐘',
+  },
 ];
 
-export const STARTER_PERSONAL_CHECKLIST: { title: string; category: string }[] = [
-  { title: '護照（確認效期大於 6 個月）', category: '證件' },
-  { title: '海外回饋信用卡（2 張以上備用）', category: '證件' },
-  { title: '行動電源與充電線（隨身登機）', category: '電器' },
-  { title: '折疊傘與好走的步行鞋', category: '衣物' },
-  { title: '常備藥品與個人保養品', category: '其他' },
+export const STARTER_PERSONAL_CHECKLIST: StarterChecklistEntry[] = [
+  {
+    title: '護照正本（出門前務必雙重確認！）',
+    category: '證件',
+    dueHint: '前一天／當天',
+    effortHint: '1 分鐘',
+  },
+  {
+    title: '手機內存護照影本照片、機票／飯店憑證、旅平險保單與 VJW QR Code',
+    category: '證件',
+    dueHint: '出發前 2–3 天',
+    effortHint: '約 10 分鐘',
+  },
+  {
+    title: '海外高回饋信用卡（2 張以上分開放，確認已開通海外刷卡＆簡訊／App 驗證）',
+    category: '金融',
+    dueHint: '出發前 1 週',
+    effortHint: '約 10 分鐘',
+  },
+  {
+    title: '日幣現金＋少量台幣（回台交通用）＋零錢小包（日本硬幣多）',
+    category: '金融',
+    dueHint: '出發前 2–3 天',
+    effortHint: '約 5 分鐘',
+  },
+  {
+    title: '綁定並加值手機交通卡（iPhone Suica / ICOCA）或攜帶實體卡',
+    category: '金融',
+    dueHint: '出發前 3–7 天',
+    effortHint: '約 10 分鐘',
+  },
+  {
+    title: '檢查 eSIM 安裝教學並先掃描 QR Code（抵日後再開啟數據漫遊）',
+    category: '網路',
+    dueHint: '出發前 1 天',
+    effortHint: '約 5 分鐘',
+  },
+  {
+    title: '行動電源（限隨身登機，不可託運！確認標示 Wh 符合規定）',
+    category: '電器',
+    dueHint: '出發前 1 天',
+    effortHint: '充飽電約 3 小時',
+  },
+  {
+    title: '手機充電線、快充頭（日本為雙扁插頭 100V，台灣雙孔通常免轉接）',
+    category: '電器',
+    dueHint: '出發前 1–2 天',
+    effortHint: '5 分鐘',
+  },
+  {
+    title: '耳機（機上／搭車用）＋相機＆記憶卡＆備用電池（鋰電池限隨身）',
+    category: '電器',
+    dueHint: '出發前 1–2 天',
+    effortHint: '5 分鐘',
+  },
+  {
+    title: '換洗衣物＆貼身衣物（冬季採洋蔥式穿搭：發熱衣＋針織／大學 T）',
+    category: '衣物',
+    dueHint: '出發前 2–3 天',
+    effortHint: '約 30–60 分鐘',
+  },
+  {
+    title: '防風保暖外套（福岡冬季海風冷、室內暖氣強，好穿脫最重要）',
+    category: '衣物',
+    dueHint: '出發前 2–3 天',
+    effortHint: '5 分鐘',
+  },
+  {
+    title: '圍巾、手套、毛帽、厚襪子（可備幾包暖暖包）',
+    category: '衣物',
+    dueHint: '出發前 2–3 天',
+    effortHint: '5 分鐘',
+  },
+  {
+    title: '好走防滑的步行鞋（日均走 1–1.5 萬步，避免穿全新未磨合鞋）',
+    category: '衣物',
+    dueHint: '出發前 1 天',
+    effortHint: '1 分鐘',
+  },
+  {
+    title: '個人保濕保養品、護唇膏、護手霜（日本冬天非常乾燥）',
+    category: '其他',
+    dueHint: '出發前 2–3 天',
+    effortHint: '10 分鐘',
+  },
+  {
+    title: '個人處方藥、眼鏡／隱形眼鏡＆保養液（液體隨身限 100ml 以下）',
+    category: '其他',
+    dueHint: '出發前 2–3 天',
+    effortHint: '10 分鐘',
+  },
+  {
+    title: '折疊傘、輕便環保購物袋（日本購物袋需付費）',
+    category: '其他',
+    dueHint: '出發前 1–2 天',
+    effortHint: '5 分鐘',
+  },
+  {
+    title: '隨身小包（裝護照方便免稅、手機、信用卡、日幣、面紙）',
+    category: '其他',
+    dueHint: '出發前 1 天',
+    effortHint: '5 分鐘',
+  },
+  {
+    title: '行李打包秤重確認（預留 4–6kg 空間給羊羹／藥妝伴手禮）',
+    category: '其他',
+    dueHint: '出發前 1 天',
+    effortHint: '15 分鐘',
+  },
 ];
 
 export function getCategoryMeta(category: PlaceCategory) {

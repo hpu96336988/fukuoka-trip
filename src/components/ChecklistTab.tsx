@@ -1,5 +1,6 @@
 import {
   Check,
+  Clock,
   Pencil,
   Plus,
   Sparkles,
@@ -40,6 +41,7 @@ export function ChecklistTab() {
   const [selectedCategory, setSelectedCategory] = useState<string>('全部');
   const [newTitle, setNewTitle] = useState('');
   const [newCategory, setNewCategory] = useState<string>('證件');
+  const [newDueHint, setNewDueHint] = useState<string>('');
   const [submitting, setSubmitting] = useState(false);
 
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -68,6 +70,13 @@ export function ChecklistTab() {
   const doneCount = scopedItems.filter((i) => i.isDone).length;
   const progressPct = totalCount === 0 ? 0 : Math.round((doneCount / totalCount) * 100);
 
+  const missingStarters = useMemo(() => {
+    const starterList =
+      scope === 'shared' ? STARTER_SHARED_CHECKLIST : STARTER_PERSONAL_CHECKLIST;
+    const existingTitles = new Set(scopedItems.map((i) => i.title.trim().toLowerCase()));
+    return starterList.filter((s) => !existingTitles.has(s.title.trim().toLowerCase()));
+  }, [scope, scopedItems]);
+
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newTitle.trim() || !user) return;
@@ -78,10 +87,12 @@ export function ChecklistTab() {
         scope,
         ownerUid: scope === 'personal' ? user.uid : undefined,
         category: newCategory,
+        dueHint: newDueHint.trim() || undefined,
         isDone: false,
         createdAt: Date.now(),
       });
       setNewTitle('');
+      setNewDueHint('');
     } catch {
       showToast({ message: '新增項目失敗，請稍後再試', tone: 'error' });
     } finally {
@@ -119,6 +130,8 @@ export function ChecklistTab() {
       scope: item.scope,
       ownerUid: item.ownerUid,
       category: item.category,
+      dueHint: item.dueHint,
+      effortHint: item.effortHint,
       isDone: item.isDone,
       completedBy: item.completedBy,
       createdAt: item.createdAt,
@@ -139,23 +152,27 @@ export function ChecklistTab() {
   };
 
   const handleSeedStarters = async () => {
-    if (!user) return;
-    const starterList =
-      scope === 'shared' ? STARTER_SHARED_CHECKLIST : STARTER_PERSONAL_CHECKLIST;
+    if (!user || missingStarters.length === 0) return;
     setSubmitting(true);
     try {
       const now = Date.now();
       await batchAddItems(
-        starterList.map((entry, idx) => ({
+        missingStarters.map((entry, idx) => ({
           title: entry.title,
           scope,
           ownerUid: scope === 'personal' ? user.uid : undefined,
           category: entry.category,
+          dueHint: entry.dueHint,
+          effortHint: entry.effortHint,
           isDone: false,
-          createdAt: now + idx,
+          // Subtract idx so earlier/more urgent items sort to the top (descending createdAt)
+          createdAt: now - idx,
         }))
       );
-      showToast({ message: `已匯入 ${starterList.length} 項行前範本`, tone: 'success' });
+      showToast({
+        message: `已補齊 ${missingStarters.length} 項福岡冬季行前範本（自動跳過重複）`,
+        tone: 'success',
+      });
     } catch {
       showToast({ message: '匯入失敗，請稍後再試', tone: 'error' });
     } finally {
@@ -182,12 +199,22 @@ export function ChecklistTab() {
                 <span className="text-xs font-semibold text-sea-ink">{progressPct}%</span>
               </div>
             </div>
-            {totalCount > 0 && doneCount === totalCount && (
+            {totalCount > 0 && doneCount === totalCount ? (
               <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-sea-foam text-net-blue inline-flex items-center gap-1">
                 <Sparkles className="w-3.5 h-3.5" />
                 全部準備完成
               </span>
-            )}
+            ) : totalCount > 0 && missingStarters.length > 0 ? (
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => void handleSeedStarters()}
+                className="text-[11px] font-semibold px-3 py-1.5 rounded-full bg-sea-foam/80 text-net-blue hover:bg-sea-foam transition inline-flex items-center gap-1 disabled:opacity-50"
+              >
+                <Sparkles className="w-3 h-3" />
+                補齊完整範本 (+{missingStarters.length})
+              </button>
+            ) : null}
           </div>
           <div className="h-2.5 w-full rounded-full bg-sea-foam overflow-hidden">
             <div
@@ -273,6 +300,25 @@ export function ChecklistTab() {
                 {cat}
               </button>
             ))}
+          </div>
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+            <span className="text-[11px] text-sand-ink shrink-0 mr-1">時程：</span>
+            {['', '現在立刻', '出發前 2–4 週', '出發前 1 週', '出發前 2–3 天', '前一天'].map(
+              (hint) => (
+                <button
+                  key={hint || 'none'}
+                  type="button"
+                  onClick={() => setNewDueHint(hint)}
+                  className={`shrink-0 px-2.5 py-1 rounded-full text-[11px] font-medium transition ${
+                    newDueHint === hint
+                      ? 'bg-shell-purple/45 text-rock-dark font-semibold'
+                      : 'bg-canvas text-sand-ink'
+                  }`}
+                >
+                  {hint || '不指定'}
+                </button>
+              )
+            )}
           </div>
         </form>
 
@@ -388,10 +434,27 @@ export function ChecklistTab() {
                         >
                           {item.title}
                         </p>
-                        <div className="flex items-center gap-2 mt-1.5 flex-wrap">
+                        <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
                           <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-sea-foam/75 text-net-blue">
                             {item.category}
                           </span>
+                          {item.dueHint && (
+                            <span
+                              className={`text-[10px] font-semibold px-2 py-0.5 rounded-full inline-flex items-center gap-1 ${
+                                item.dueHint.includes('立刻')
+                                  ? 'bg-terracotta/18 text-terracotta-ink'
+                                  : 'bg-shell-purple/35 text-rock-dark'
+                              }`}
+                            >
+                              <Clock className="w-2.5 h-2.5" />
+                              {item.dueHint}
+                            </span>
+                          )}
+                          {item.effortHint && (
+                            <span className="text-[10px] text-sand-ink">
+                              {item.effortHint}
+                            </span>
+                          )}
                           {scope === 'shared' && item.isDone && item.completedBy && (
                             <span className="text-[11px] text-sea-ink font-medium">
                               ✓ {item.completedBy} 已完成
