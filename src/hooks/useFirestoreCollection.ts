@@ -129,6 +129,30 @@ export function useFirestoreCollection<T extends { id: string }>(
     [collectionName]
   );
 
+  const batchUpdateItems = useCallback(
+    async (
+      updates: { id: string; data: Partial<Omit<T, 'id'>> }[]
+    ): Promise<number> => {
+      if (!db || updates.length === 0) return 0;
+      const CHUNK = 400;
+      let count = 0;
+      for (let i = 0; i < updates.length; i += CHUNK) {
+        const slice = updates.slice(i, i + CHUNK);
+        const batch = writeBatch(db);
+        for (const entry of slice) {
+          batch.update(
+            doc(db, collectionName, entry.id),
+            prepareUpdatePayload(entry.data as Record<string, unknown>)
+          );
+        }
+        await batch.commit();
+        count += slice.length;
+      }
+      return count;
+    },
+    [collectionName]
+  );
+
   const updateItem = useCallback(
     async (id: string, data: Partial<Omit<T, 'id'>>) => {
       if (!db) return;
@@ -154,6 +178,7 @@ export function useFirestoreCollection<T extends { id: string }>(
     error,
     addItem,
     batchAddItems,
+    batchUpdateItems,
     updateItem,
     deleteItem,
   };

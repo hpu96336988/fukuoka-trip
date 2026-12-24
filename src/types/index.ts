@@ -46,6 +46,11 @@ export interface ItineraryItem {
 
 export type ChecklistScope = 'shared' | 'personal';
 
+export interface ChecklistLink {
+  label: string;
+  url: string;
+}
+
 export interface ChecklistItem {
   id: string;
   title: string;
@@ -54,6 +59,7 @@ export interface ChecklistItem {
   category: string;
   dueHint?: string;
   effortHint?: string;
+  links?: ChecklistLink[];
   isDone: boolean;
   completedBy?: string;
   createdAt: number;
@@ -238,6 +244,7 @@ export interface StarterChecklistEntry {
   category: string;
   dueHint: string;
   effortHint: string;
+  links?: ChecklistLink[];
 }
 
 export const STARTER_SHARED_CHECKLIST: StarterChecklistEntry[] = [
@@ -246,60 +253,102 @@ export const STARTER_SHARED_CHECKLIST: StarterChecklistEntry[] = [
     category: '證件',
     dueHint: '現在立刻',
     effortHint: '檢查 1 分鐘；換發需 10–14 工作天',
+    links: [
+      { label: '外交部領務局', url: 'https://www.boca.gov.tw/' },
+      { label: '護照預約填表', url: 'https://ppass.boca.gov.tw/' },
+      { label: '線上申換護照', url: 'https://epass.boca.gov.tw/' },
+    ],
   },
   {
     title: '核對去回程機票姓名拼音、日期、起降航廈與行李限重',
     category: '預約',
     dueHint: '出發前 4–6 週',
     effortHint: '約 10 分鐘',
+    links: [
+      { label: '桃園機場官網', url: 'https://www.taoyuan-airport.com/' },
+      { label: '福岡機場官網', url: 'https://www.fukuoka-airport.jp/' },
+    ],
   },
   {
     title: '預約熱門餐廳（活烏賊料亭、牛腸鍋、燒鳥／居酒屋、特色咖啡等）',
     category: '預約',
     dueHint: '出發前 3–4 週',
     effortHint: '約 1 小時',
+    links: [
+      { label: 'Tabelog 福岡', url: 'https://tabelog.com/tw/fukuoka/' },
+      { label: 'TableCheck 訂位', url: 'https://www.tablecheck.com/zh-TW/japan' },
+      { label: 'HotPepper 福岡', url: 'https://www.hotpepper.jp/SA91/' },
+    ],
   },
   {
     title: '確認是否加購回程託運行李額度（伴手禮如羊羹較重）',
     category: '預約',
     dueHint: '出發前 2–3 週',
     effortHint: '約 10 分鐘',
+    links: [
+      { label: '桃機行李／危禁品規定', url: 'https://www.taoyuan-airport.com/luggage_carry' },
+      { label: '民航局搭機規定', url: 'https://www.caa.gov.tw/' },
+    ],
   },
   {
     title: '投保海外旅平險＋旅遊不便險（班機延誤、行李遺失、海外突發疾病）',
     category: '金融',
     dueHint: '出發前 1–2 週',
     effortHint: '線上約 15 分鐘（最晚起飛前 1 天）',
+    links: [
+      {
+        label: '富邦產險旅平險',
+        url: 'https://www.fubon.com/insurance/b2c/content/prod_travel/index1.html',
+      },
+      { label: '國泰產險官網', url: 'https://www.cathay-ins.com.tw/' },
+    ],
   },
   {
     title: '購買日本上網 eSIM / 實體 SIM 卡或申請原門號漫遊',
     category: '網路',
     dueHint: '出發前 1–2 週',
     effortHint: '約 15 分鐘（實體卡需 3–5 天寄送）',
+    links: [
+      { label: 'DJB 日本 eSIM', url: 'https://esim.djbcard.com/' },
+      { label: '中華電信國際漫遊', url: 'https://www.cht.com.tw/home/campaign/roamingplan/index' },
+    ],
   },
   {
     title: '兌換日幣現金（傳統市場、屋台、部分老店只收現金）',
     category: '金融',
     dueHint: '出發前 1 週',
     effortHint: '臨櫃／外幣 ATM 約 30 分鐘',
+    links: [
+      { label: '台銀牌告匯率', url: 'https://rate.bot.com.tw/xrt?Lang=zh-TW' },
+      { label: '台銀線上結匯', url: 'https://fctc.bot.com.tw/' },
+    ],
   },
   {
     title: '預約去程＆回程機場交通（清晨班機需特別確認機場接送或首班車）',
     category: '預約',
     dueHint: '出發前 1 週',
     effortHint: '約 15 分鐘',
+    links: [
+      { label: '桃園機場捷運', url: 'https://www.tymetro.com.tw/' },
+      { label: '福岡機場交通指南', url: 'https://www.fukuoka-airport.jp/access/' },
+    ],
   },
   {
     title: '確認飯店入住／退房時間、是否可免費寄放行李與訂房編號',
     category: '預約',
     dueHint: '出發前 1 週',
     effortHint: '約 10 分鐘',
+    links: [{ label: '福岡市地鐵中文官網', url: 'https://subway.city.fukuoka.lg.jp/cha_trad/' }],
   },
   {
     title: '預購景點票券或交通券（如太宰府／特色列車／團隊景點）',
     category: '預約',
     dueHint: '出發前 1–2 週',
     effortHint: '約 20 分鐘',
+    links: [
+      { label: '西鐵太宰府套票', url: 'https://www.ensen24.jp/kippu/tc/' },
+      { label: '福岡地鐵官網', url: 'https://subway.city.fukuoka.lg.jp/cha_trad/' },
+    ],
   },
   {
     title: '準備共同公用物品：折疊行李袋、電子行李秤、轉接／多孔快充頭',
@@ -312,30 +361,44 @@ export const STARTER_SHARED_CHECKLIST: StarterChecklistEntry[] = [
     category: '其他',
     dueHint: '出發前 1 週',
     effortHint: '採買約 30 分鐘',
+    links: [{ label: '日本海關入境規定', url: 'https://www.customs.go.jp/' }],
   },
   {
     title: '填寫 Visit Japan Web（入境審查＋海關申報）並截圖 QR Code',
     category: '證件',
     dueHint: '出發前 3–7 天',
     effortHint: '約 15–20 分鐘（每人皆須填寫）',
+    links: [{ label: 'Visit Japan Web 官網', url: 'https://www.vjw.digital.go.jp/' }],
   },
   {
     title: '下載離線 Google Maps 福岡地圖與常用 App（Google 翻譯、乘換案內、GO 計程車）',
     category: '網路',
     dueHint: '出發前 2–3 天',
     effortHint: '約 10 分鐘',
+    links: [
+      {
+        label: 'Google 離線地圖教學',
+        url: 'https://support.google.com/maps/answer/6291838?hl=zh-Hant',
+      },
+      { label: 'Yahoo! 乘換案內', url: 'https://transit.yahoo.co.jp/' },
+    ],
   },
   {
     title: '辦理去程航空公司線上報到＆儲存電子登機證／行程單離線檔',
     category: '預約',
     dueHint: '出發前 24–48 小時',
     effortHint: '約 10 分鐘',
+    links: [{ label: '桃機出境航班查詢', url: 'https://www.taoyuan-airport.com/flight_depart' }],
   },
   {
     title: '再次確認當地 5 天天氣預報與熱門餐廳當天是否營業／訂位無誤',
     category: '其他',
     dueHint: '出發前 1–2 天',
     effortHint: '約 10 分鐘',
+    links: [
+      { label: 'tenki.jp 福岡市天氣', url: 'https://tenki.jp/forecast/9/43/8210/40130/' },
+      { label: '日本氣象廳預報', url: 'https://www.jma.go.jp/bosai/forecast/' },
+    ],
   },
   {
     title: '出門前檢查：關瓦斯、拔除不必要插頭、倒垃圾、鎖門窗',
@@ -357,6 +420,7 @@ export const STARTER_PERSONAL_CHECKLIST: StarterChecklistEntry[] = [
     category: '證件',
     dueHint: '出發前 2–3 天',
     effortHint: '約 10 分鐘',
+    links: [{ label: 'Visit Japan Web', url: 'https://www.vjw.digital.go.jp/' }],
   },
   {
     title: '海外高回饋信用卡（2 張以上分開放，確認已開通海外刷卡＆簡訊／App 驗證）',
@@ -369,24 +433,34 @@ export const STARTER_PERSONAL_CHECKLIST: StarterChecklistEntry[] = [
     category: '金融',
     dueHint: '出發前 2–3 天',
     effortHint: '約 5 分鐘',
+    links: [{ label: '台銀即時匯率', url: 'https://rate.bot.com.tw/xrt?Lang=zh-TW' }],
   },
   {
     title: '綁定並加值手機交通卡（iPhone Suica / ICOCA）或攜帶實體卡',
     category: '金融',
     dueHint: '出發前 3–7 天',
     effortHint: '約 10 分鐘',
+    links: [
+      { label: 'Apple 交通卡教學', url: 'https://support.apple.com/zh-tw/108381' },
+      { label: '福岡地鐵官網', url: 'https://subway.city.fukuoka.lg.jp/cha_trad/' },
+    ],
   },
   {
     title: '檢查 eSIM 安裝教學並先掃描 QR Code（抵日後再開啟數據漫遊）',
     category: '網路',
     dueHint: '出發前 1 天',
     effortHint: '約 5 分鐘',
+    links: [{ label: 'DJB eSIM 參考', url: 'https://esim.djbcard.com/' }],
   },
   {
-    title: '行動電源（限隨身登機，不可託運！確認標示 Wh 符合規定）',
+    title: '行動電源（限隨身登機，不可託運！機上禁止使用並確認標示 Wh）',
     category: '電器',
     dueHint: '出發前 1 天',
     effortHint: '充飽電約 3 小時',
+    links: [
+      { label: '桃機行動電源規定', url: 'https://www.taoyuan-airport.com/luggage_carry' },
+      { label: '民航局安全規定', url: 'https://www.caa.gov.tw/' },
+    ],
   },
   {
     title: '手機充電線、快充頭（日本為雙扁插頭 100V，台灣雙孔通常免轉接）',
@@ -411,6 +485,7 @@ export const STARTER_PERSONAL_CHECKLIST: StarterChecklistEntry[] = [
     category: '衣物',
     dueHint: '出發前 2–3 天',
     effortHint: '5 分鐘',
+    links: [{ label: 'tenki.jp 福岡穿衣參考', url: 'https://tenki.jp/forecast/9/43/8210/40130/' }],
   },
   {
     title: '圍巾、手套、毛帽、厚襪子（可備幾包暖暖包）',
@@ -435,6 +510,10 @@ export const STARTER_PERSONAL_CHECKLIST: StarterChecklistEntry[] = [
     category: '其他',
     dueHint: '出發前 2–3 天',
     effortHint: '10 分鐘',
+    links: [
+      { label: '日本海關規定', url: 'https://www.customs.go.jp/' },
+      { label: '手提液體規定', url: 'https://www.taoyuan-airport.com/luggage_carry' },
+    ],
   },
   {
     title: '折疊傘、輕便環保購物袋（日本購物袋需付費）',
