@@ -12,6 +12,8 @@ import {
   RefreshCw,
   Settings,
   Shield,
+  Smartphone,
+  Sparkles,
   Trash2,
   Unlock,
   UserPlus,
@@ -23,6 +25,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { useCurrency } from '../contexts/CurrencyContext';
+import { usePwaUpdate } from '../contexts/PwaUpdateContext';
 import { useUi } from '../contexts/UiContext';
 import { db } from '../lib/firebase';
 import type { ExpenseItem, TripMember } from '../types';
@@ -108,6 +111,16 @@ export function SettingsModal() {
     confirm,
     showToast,
   } = useUi();
+  const {
+    appVersion,
+    appBuildTime,
+    needRefresh,
+    checking: checkingUpdate,
+    updating: applyingUpdate,
+    isStandaloneApp,
+    checkForUpdates,
+    applyUpdate,
+  } = usePwaUpdate();
 
   const [newCompanionName, setNewCompanionName] = useState('');
   const [renamingUid, setRenamingUid] = useState<string | null>(null);
@@ -604,7 +617,61 @@ export function SettingsModal() {
             </div>
           </section>
 
-          {/* 4. Collapsible Admin & Whitelist Console Quick Links */}
+          {/* 4. App Version & In-App Update */}
+          <section className="bg-canvas rounded-2xl p-4 border border-sea-foam/60 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <Smartphone className="w-4 h-4 text-net-blue shrink-0" />
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-rock-dark">App 版本與即時更新</p>
+                  <p className="text-[11px] text-sand-ink truncate tabular-nums">
+                    {appVersion}
+                    {appBuildTime ? ` · ${appBuildTime}` : ''}
+                  </p>
+                </div>
+              </div>
+              <span className="shrink-0 px-2 py-0.5 rounded-full bg-white border border-sea-foam text-[10px] font-semibold text-sea-ink">
+                {isStandaloneApp ? 'App 模式' : '網頁模式'}
+              </span>
+            </div>
+
+            {needRefresh ? (
+              <button
+                type="button"
+                disabled={applyingUpdate}
+                onClick={() => void applyUpdate()}
+                className="w-full py-2.5 px-3 rounded-xl bg-net-blue text-white text-xs font-semibold hover:bg-net-blue/90 transition flex items-center justify-center gap-1.5 disabled:opacity-60"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                {applyingUpdate ? '正在套用新版本...' : '發現新版本！點此立即在 App 內更新'}
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={checkingUpdate || isOffline}
+                onClick={async () => {
+                  const res = await checkForUpdates();
+                  if (res === 'update_available') {
+                    showToast({ message: '偵測到新版本，請點「立即更新」套用！', tone: 'success' });
+                  } else if (res === 'unsupported') {
+                    showToast({ message: '目前為開發／預覽環境，請從線上網址檢查更新', tone: 'info' });
+                  } else {
+                    showToast({ message: `目前已是最新版本（${appVersion}）`, tone: 'success' });
+                  }
+                }}
+                className="w-full py-2 px-3 rounded-xl bg-white border border-sea-foam/70 text-xs font-semibold text-net-blue hover:bg-sea-foam/35 transition flex items-center justify-center gap-1.5 disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${checkingUpdate ? 'animate-spin' : ''}`} />
+                {checkingUpdate ? '正在檢查新版本...' : '檢查並更新至最新版'}
+              </button>
+            )}
+
+            <p className="text-[10px] text-sand-ink leading-relaxed">
+              Android 獨立 App 與 iPhone Safari「加入主畫面」皆支援直接於 App 內熱更新，無須重新下載安裝。
+            </p>
+          </section>
+
+          {/* 5. Collapsible Admin & Whitelist Console Quick Links */}
           <section
             ref={adminRef}
             className="bg-canvas rounded-2xl border border-sea-foam/60 overflow-hidden"

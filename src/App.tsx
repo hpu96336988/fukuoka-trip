@@ -9,6 +9,7 @@ import { NotesTab } from './components/NotesTab';
 import { SettingsModal } from './components/SettingsModal';
 import { AuthProvider } from './contexts/AuthContext';
 import { CurrencyProvider } from './contexts/CurrencyContext';
+import { PwaUpdateProvider } from './contexts/PwaUpdateContext';
 import { UiProvider } from './contexts/UiContext';
 import type { ActiveTab } from './types';
 
@@ -67,14 +68,16 @@ function MainShell() {
 
 export default function App() {
   return (
-    <UiProvider>
-      <AuthProvider>
-        <CurrencyProvider>
-          <AuthGate>
-            <MainShell />
-          </AuthGate>
-        </CurrencyProvider>
-      </AuthProvider>
-    </UiProvider>
+    <PwaUpdateProvider>
+      <UiProvider>
+        <AuthProvider>
+          <CurrencyProvider>
+            <AuthGate>
+              <MainShell />
+            </AuthGate>
+          </CurrencyProvider>
+        </AuthProvider>
+      </UiProvider>
+    </PwaUpdateProvider>
   );
 }

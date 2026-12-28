@@ -1,0 +1,70 @@
+plugins {
+    id 'com.android.application'
+}
+
+def twaHost = System.getenv("TWA_HOST") ?: "example.github.io"
+def twaLaunchUrl = System.getenv("TWA_LAUNCH_URL") ?: "https://${twaHost}/fukuoka-trip/"
+def twaVersionCode = (System.getenv("TWA_VERSION_CODE") ?: "1").toInteger()
+def twaVersionName = System.getenv("TWA_VERSION_NAME") ?: "1.0.0"
+
+def keystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
+def keystorePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+def keyAliasVal = System.getenv("ANDROID_KEY_ALIAS")
+def keyPasswordVal = System.getenv("ANDROID_KEY_PASSWORD")
+
+android {
+    namespace 'io.fukuokatrip.app'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "io.fukuokatrip.app"
+        minSdk 23
+        targetSdk 34
+        versionCode twaVersionCode
+        versionName twaVersionName
+
+        manifestPlaceholders = [
+            twaHost: twaHost,
+            twaLaunchUrl: twaLaunchUrl,
+            assetStatements: """[{
+                "relation": ["delegate_permission/common.handle_all_urls"],
+                "target": {
+                    "namespace": "web",
+                    "site": "https://${twaHost}"
+                }
+            }]"""
+        ]
+    }
+
+    signingConfigs {
+        if (keystorePath && keystorePassword && keyAliasVal && keyPasswordVal) {
+            release {
+                storeFile file(keystorePath)
+                storeType "PKCS12"
+                storePassword keystorePassword
+                keyAlias keyAliasVal
+                keyPassword keyPasswordVal
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (signingConfigs.findByName("release") != null) {
+                signingConfig signingConfigs.release
+            }
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.5.0'
+    implementation 'androidx.browser:browser:1.8.0'
+    implementation 'androidx.appcompat:appcompat:1.7.0'
+}

@@ -4,8 +4,34 @@ import { VitePWA } from 'vite-plugin-pwa';
 
 const base = process.env.VITE_BASE_PATH || '/';
 
+function buildVersionStamp(): { version: string; buildTime: string } {
+  const now = new Date();
+  const fmt = new Intl.DateTimeFormat('sv-SE', {
+    timeZone: 'Asia/Taipei',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(now);
+  // e.g. "2026-12-28 20:30"
+  const compact = fmt.replace(/[-:\s]/g, '');
+  const sha = (process.env.GITHUB_SHA || '').slice(0, 7);
+  return {
+    version: sha ? `v${compact.slice(0, 8)}-${sha}` : `v${compact.slice(0, 8)}-${compact.slice(8, 12)}`,
+    buildTime: `${fmt} (GMT+8)`,
+  };
+}
+
+const { version: appVersion, buildTime: appBuildTime } = buildVersionStamp();
+
 export default defineConfig({
   base,
+  define: {
+    __APP_VERSION__: JSON.stringify(appVersion),
+    __APP_BUILD_TIME__: JSON.stringify(appBuildTime),
+  },
   server: {
     port: 5173,
     strictPort: true,
@@ -17,7 +43,7 @@ export default defineConfig({
   plugins: [
     react(),
     VitePWA({
-      registerType: 'autoUpdate',
+      registerType: 'prompt',
       includeAssets: ['favicon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png'],
       manifest: {
         name: '福岡行 · Fukuoka Trip',
@@ -52,6 +78,7 @@ export default defineConfig({
         ],
       },
       workbox: {
+        cleanupOutdatedCaches: true,
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
         runtimeCaching: [
           {

@@ -27,3 +27,12 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Android TWA build outputs & signing keys (never commit secrets)
+android-twa/.gradle/
+android-twa/build/
+android-twa/app/build/
+*.p12
+*.jks
+*.keystore
+*.apk
