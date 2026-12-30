@@ -357,6 +357,54 @@ export const STARTER_SHARED_CHECKLIST: StarterChecklistEntry[] = [
     effortHint: '網購需 2–4 天',
   },
   {
+    title: '採買裝備：電子行李秤（控管託運與廉航手提 7kg 限重）',
+    category: '電器',
+    dueHint: '出發前 2 週',
+    effortHint: '網購預留 2–4 天',
+  },
+  {
+    title: '採買裝備：折疊行李袋（裝冬衣與伴手禮擴充行李空間）',
+    category: '其他',
+    dueHint: '出發前 2 週',
+    effortHint: '網購預留 2–4 天',
+  },
+  {
+    title: '採買裝備：多孔快充頭 65W+（日本雙扁插 100V 通常免轉接）',
+    category: '電器',
+    dueHint: '出發前 2 週',
+    effortHint: '網購預留 2–4 天',
+  },
+  {
+    title: '採買裝備：1 公升透明夾鏈袋（手提 100ml 以下液體／乳液用）',
+    category: '其他',
+    dueHint: '出發前 2 週',
+    effortHint: '網購或賣場約 10 分鐘',
+  },
+  {
+    title: '採買裝備：防撞酒瓶氣泡袋＋密封袋（託運清酒／燒酎防破防漏）',
+    category: '其他',
+    dueHint: '出發前 2 週',
+    effortHint: '網購預留 2–4 天',
+  },
+  {
+    title: '確認日本免稅「先付後退」新制（託運前先刷機場海關機台，消耗品境內勿拆封）',
+    category: '金融',
+    dueHint: '出發前 1 週',
+    effortHint: '閱讀 5 分鐘；回程建議提早 3 小時到機場',
+    links: [
+      { label: '日本觀光廳免稅官網', url: 'https://www.mlit.go.jp/kankocho/tax-free/index.html' },
+    ],
+  },
+  {
+    title: '確認台灣入境免稅酒類上限（每人 1.5 公升免稅，超量走紅線檯申報；酒類與羊羹一律託運）',
+    category: '證件',
+    dueHint: '出發前 1 週',
+    effortHint: '閱讀 3 分鐘',
+    links: [
+      { label: '入境行李稅放辦法', url: 'https://law.moj.gov.tw/LawClass/LawAll.aspx?pcode=G0350035' },
+    ],
+  },
+  {
     title: '準備常備藥包（感冒藥、腸胃藥、止痛藥、OK 繃、暈車藥）',
     category: '其他',
     dueHint: '出發前 1 週',
@@ -389,6 +437,13 @@ export const STARTER_SHARED_CHECKLIST: StarterChecklistEntry[] = [
     dueHint: '出發前 24–48 小時',
     effortHint: '約 10 分鐘',
     links: [{ label: '桃機出境航班查詢', url: 'https://www.taoyuan-airport.com/flight_depart' }],
+  },
+  {
+    title: '辦理回程航空公司線上報到＆備份電子登機證（留意手提 7kg 秤重與退稅先查驗再託運）',
+    category: '預約',
+    dueHint: '回程前 1 天',
+    effortHint: '約 10 分鐘',
+    links: [{ label: '福岡機場官網', url: 'https://www.fukuoka-airport.jp/' }],
   },
   {
     title: '再次確認當地 5 天天氣預報與熱門餐廳當天是否營業／訂位無誤',
@@ -444,6 +499,13 @@ export const STARTER_PERSONAL_CHECKLIST: StarterChecklistEntry[] = [
       { label: 'Apple 交通卡教學', url: 'https://support.apple.com/zh-tw/108381' },
       { label: '福岡地鐵官網', url: 'https://subway.city.fukuoka.lg.jp/cha_trad/' },
     ],
+  },
+  {
+    title: '確認信用卡海外回饋權益切換＆福岡地鐵感應乘車規則（同卡同載具單日封頂 ¥640，實體卡與手機勿混用）',
+    category: '金融',
+    dueHint: '出發前 3–7 天',
+    effortHint: '約 5 分鐘',
+    links: [{ label: '福岡地鐵中文官網', url: 'https://subway.city.fukuoka.lg.jp/cha_trad/' }],
   },
   {
     title: '檢查 eSIM 安裝教學並先掃描 QR Code（抵日後再開啟數據漫遊）',

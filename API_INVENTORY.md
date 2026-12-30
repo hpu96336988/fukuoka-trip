@@ -120,13 +120,19 @@
 登入 App 後可由 **「設定 → 後台管理快捷路徑」** 直接開啟所屬專案主控台進行以下檢查：
 
 - **Google Cloud 憑證管理**
-  - [ ] 確認兩把 API Key 皆已開啟 **網站（HTTP 參照網址）限制**
-  - [ ] 確認 Google Maps API Key 僅開放 **Maps JavaScript API** 與 **Places API**
+  - [ ] 確認兩把 API Key 皆已開啟 **網站（HTTP 參照網址）限制**（僅允許自己的部署網域與 `localhost:5173`）
+  - [ ] 確認 Google Maps API Key 僅開放 **Maps JavaScript API** 與 **Places API (New)**（避免被拿去呼叫高價 Routes / Geocoding / Gemini 等未授權 API）
+- **Google Cloud 配額硬上限（最重要：真正擋掉爆表扣款！）**
+  - > ⚠️ **注意**：「預算快訊（Budgets & alerts）」只會寄通知信，**不會自動停用 API**；要確保絕不被用爆，必須手動調低 **每日配額上限（Quotas）**。
+  - 路徑：**Google Cloud Console → Google 地圖平台 → 配額（Quotas）**（或 **API 和服務 → 已啟用的 API 和服務 → 點選個別 API → 配額與系統限制**）
+  - [ ] **Maps JavaScript API**（Map loads per day）：調降至雙人自由行足夠且絕對在免費額度內的上限（例如每日 `100`–`200` 次）
+  - [ ] **Places API (New)**（Requests per day / per minute）：依 Autocomplete、Place Details、Text Search 調降每日上限（例如每日 `100`–`200` 次、每分鐘 `10`–`20` 次）
 - **Google Cloud 帳單與預算快訊**
-  - [ ] 設定每月預算警報（例如 NT$ 100 / US$ 5 的 50%、90%、100% 通知），避免意外超額
-- **Google Cloud API 用量監控**
+  - [ ] 設定每月預算警報（例如 NT$ 100 / US$ 5 的 50%、90%、100% 通知），作為第二層監控
+- **Firebase 方案與存取安全**
+  - [ ] 確認 Firebase 專案維持在 **Spark 免費方案**（無綁定計費上限自動鎖死，超額只會暫時停擺不會扣款）；若升級 Blaze，務必檢視 Firestore 每日讀寫用量與安全規則白名單 Email 是否僅包含授權旅伴
+  - [ ] 確認 `firestore.rules` 白名單規則已「發佈（Publish）」，避免任何人未授權讀寫資料庫
+- **Google Cloud API 用量監控與旅後封存**
   - [ ] 旅遊結束後如長期不再使用地圖搜尋，可直接於憑證頁暫時停用 `VITE_GOOGLE_MAPS_API_KEY`（App 具備降級畫面，其餘記事／分帳／清單功能仍可正常使用）
-- **Firebase Console**
-  - [ ] 檢視 Firestore 讀寫用量與安全規則白名單 Email 是否僅包含授權旅伴
 - **GitHub Repository Secrets**
   - [ ] 若輪換任何 API Key，請同步更新本機 `.env` 與 GitHub Secrets 並重新觸發部署
