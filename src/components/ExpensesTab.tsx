@@ -1,6 +1,7 @@
 import {
   ArrowRight,
   Calendar,
+  Check,
   Info,
   Pencil,
   Plus,
@@ -132,6 +133,26 @@ function ExpenseFormModal({
     initial?.paidByUid ?? currentUserUid ?? participants[0]?.uid ?? ''
   );
   const [splitType, setSplitType] = useState<SplitType>(initial?.splitType ?? 'equal');
+  const [equalParticipantUids, setEqualParticipantUids] = useState<string[]>(() => {
+    if (initial?.splitType === 'equal' && initial.splits) {
+      const existing = Object.keys(initial.splits).filter((uid) =>
+        participants.some((p) => p.uid === uid)
+      );
+      if (existing.length > 0) return existing;
+    }
+    return participants.map((p) => p.uid);
+  });
+  const [fullBearerUid, setFullBearerUid] = useState<string>(() => {
+    if (initial?.splitType === 'full_other' && initial.splits) {
+      const keys = Object.keys(initial.splits).filter((uid) =>
+        participants.some((p) => p.uid === uid)
+      );
+      if (keys.length === 1) return keys[0];
+    }
+    const defaultPayer = initial?.paidByUid ?? currentUserUid ?? participants[0]?.uid ?? '';
+    const firstOther = participants.find((p) => p.uid !== defaultPayer);
+    return firstOther?.uid ?? defaultPayer;
+  });
   const [customSplits, setCustomSplits] = useState<Record<string, string>>(() => {
     const map: Record<string, string> = {};
     for (const p of participants) {
@@ -145,14 +166,36 @@ function ExpenseFormModal({
   const numericAmount = Math.max(0, parseFloat(amountStr) || 0);
   const numericRate = Math.max(0.0001, parseFloat(rateStr) || defaultRate);
 
+  const activeEqualParticipants = useMemo(() => {
+    const selected = participants.filter((p) => equalParticipantUids.includes(p.uid));
+    return selected.length > 0 ? selected : participants;
+  }, [participants, equalParticipantUids]);
+
+  const effectiveFullBearerUid = useMemo(() => {
+    if (participants.some((p) => p.uid === fullBearerUid)) return fullBearerUid;
+    return participants.find((p) => p.uid !== paidByUid)?.uid ?? paidByUid;
+  }, [participants, fullBearerUid, paidByUid]);
+
+  const toggleEqualParticipant = (uid: string) => {
+    setEqualParticipantUids((prev) => {
+      if (prev.includes(uid)) {
+        if (prev.length <= 1) return prev;
+        return prev.filter((id) => id !== uid);
+      }
+      return [...prev, uid];
+    });
+  };
+
   const computedSplits = useMemo((): Record<string, number> => {
     if (participants.length === 0) return {};
     if (splitType === 'equal') {
-      const share = Number((numericAmount / participants.length).toFixed(2));
+      const targets = activeEqualParticipants;
+      if (targets.length === 0) return {};
+      const share = Number((numericAmount / targets.length).toFixed(2));
       const res: Record<string, number> = {};
-      participants.forEach((p, idx) => {
-        if (idx === participants.length - 1) {
-          const sumOthers = share * (participants.length - 1);
+      targets.forEach((p, idx) => {
+        if (idx === targets.length - 1) {
+          const sumOthers = share * (targets.length - 1);
           res[p.uid] = Number((numericAmount - sumOthers).toFixed(2));
         } else {
           res[p.uid] = share;
@@ -161,18 +204,9 @@ function ExpenseFormModal({
       return res;
     }
     if (splitType === 'full_other') {
-      const others = participants.filter((p) => p.uid !== paidByUid);
-      if (others.length === 0) return { [paidByUid]: numericAmount };
-      const share = Number((numericAmount / others.length).toFixed(2));
-      const res: Record<string, number> = {};
-      others.forEach((p, idx) => {
-        if (idx === others.length - 1) {
-          res[p.uid] = Number((numericAmount - share * (others.length - 1)).toFixed(2));
-        } else {
-          res[p.uid] = share;
-        }
-      });
-      return res;
+      const targetUid = effectiveFullBearerUid || paidByUid;
+      if (!targetUid) return {};
+      return { [targetUid]: numericAmount };
     }
     const res: Record<string, number> = {};
     for (const p of participants) {
@@ -180,7 +214,15 @@ function ExpenseFormModal({
       if (val > 0) res[p.uid] = val;
     }
     return res;
-  }, [participants, splitType, numericAmount, paidByUid, customSplits]);
+  }, [
+    participants,
+    activeEqualParticipants,
+    effectiveFullBearerUid,
+    splitType,
+    numericAmount,
+    paidByUid,
+    customSplits,
+  ]);
 
   const customSum = useMemo(
     () => Object.values(computedSplits).reduce((s, v) => s + v, 0),
@@ -363,7 +405,7 @@ function ExpenseFormModal({
 
           {/* Paid By */}
           <div>
-            <label className="block text-xs font-medium text-sand-ink mb-1.5">付款人</label>
+            <label className="block text-xs font-medium text-sand-ink mb-1.5">付款人（誰先掏錢）</label>
             <div className="flex flex-wrap gap-2">
               {participants.map((p) => (
                 <button
@@ -377,6 +419,7 @@ function ExpenseFormModal({
                   }`}
                 >
                   {p.displayName}
+                  {p.isPlaceholder ? ' (預先)' : ''}
                 </button>
               ))}
             </div>
@@ -389,7 +432,7 @@ function ExpenseFormModal({
               {(
                 [
                   { id: 'equal', label: '平分' },
-                  { id: 'full_other', label: '對方全額負擔' },
+                  { id: 'full_other', label: '指定一人全額' },
                   { id: 'custom', label: '自訂金額' },
                 ] as const
               ).map((opt) => (
@@ -408,6 +451,102 @@ function ExpenseFormModal({
               ))}
             </div>
           </div>
+
+          {/* Equal Split Member Selector + Live Preview */}
+          {splitType === 'equal' && participants.length > 0 && (
+            <div className="bg-canvas rounded-2xl p-3 border border-sea-foam/70 space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-medium text-rock-dark">
+                  參與平分成員（{activeEqualParticipants.length} / {participants.length} 人）
+                </span>
+                {activeEqualParticipants.length < participants.length && (
+                  <button
+                    type="button"
+                    onClick={() => setEqualParticipantUids(participants.map((p) => p.uid))}
+                    className="text-[11px] font-semibold text-net-blue hover:underline"
+                  >
+                    全選
+                  </button>
+                )}
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {participants.map((p) => {
+                  const checked = activeEqualParticipants.some((ap) => ap.uid === p.uid);
+                  return (
+                    <button
+                      key={p.uid}
+                      type="button"
+                      onClick={() => toggleEqualParticipant(p.uid)}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-semibold border inline-flex items-center gap-1 transition ${
+                        checked
+                          ? 'bg-sea-foam text-net-blue border-net-blue/35'
+                          : 'bg-white text-sand-ink border-sea-foam/70 opacity-65'
+                      }`}
+                    >
+                      {checked && <Check className="w-3 h-3" strokeWidth={3} />}
+                      {p.displayName}
+                    </button>
+                  );
+                })}
+              </div>
+              {numericAmount > 0 && (
+                <p className="text-[11px] text-net-blue font-medium tabular-nums pt-0.5">
+                  預覽：每人{' '}
+                  {currency === 'JPY'
+                    ? `¥${Math.round(numericAmount / activeEqualParticipants.length).toLocaleString()}`
+                    : `NT$ ${Math.round(numericAmount / activeEqualParticipants.length).toLocaleString()}`}
+                </p>
+              )}
+            </div>
+          )}
+
+          {/* Single Full Bearer Selector + Live Preview */}
+          {splitType === 'full_other' && participants.length > 0 && (
+            <div className="bg-canvas rounded-2xl p-3 border border-sea-foam/70 space-y-2">
+              <span className="block text-xs font-medium text-rock-dark">
+                這筆花費全額由誰負擔？（單選）
+              </span>
+              <div className="flex flex-wrap gap-1.5">
+                {participants.map((p) => {
+                  const selected = effectiveFullBearerUid === p.uid;
+                  return (
+                    <button
+                      key={p.uid}
+                      type="button"
+                      onClick={() => setFullBearerUid(p.uid)}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-semibold border inline-flex items-center gap-1 transition ${
+                        selected
+                          ? 'bg-net-blue text-white border-net-blue'
+                          : 'bg-white text-rock-dark border-sea-foam/70'
+                      }`}
+                    >
+                      {selected && <Check className="w-3 h-3" strokeWidth={3} />}
+                      {p.displayName}
+                      {p.uid === paidByUid ? '（自己吸收）' : ''}
+                    </button>
+                  );
+                })}
+              </div>
+              {numericAmount > 0 && (
+                <p className="text-[11px] text-net-blue font-medium tabular-nums pt-0.5">
+                  {(() => {
+                    const payerName =
+                      participants.find((p) => p.uid === paidByUid)?.displayName ?? '付款人';
+                    const bearerName =
+                      participants.find((p) => p.uid === effectiveFullBearerUid)?.displayName ??
+                      '旅伴';
+                    const amtLabel =
+                      currency === 'JPY'
+                        ? `¥${Math.round(numericAmount).toLocaleString()}`
+                        : `NT$ ${Math.round(numericAmount).toLocaleString()}`;
+                    return effectiveFullBearerUid === paidByUid
+                      ? `預覽：由 ${payerName} 自行全額負擔 ${amtLabel}（不產生欠款）`
+                      : `預覽：由 ${payerName} 代墊，${bearerName} 全額負擔 ${amtLabel}（其他旅伴不計入）`;
+                  })()}
+                </p>
+              )}
+            </div>
+          )}
 
           {/* Custom Split Inputs */}
           {splitType === 'custom' && (
@@ -560,9 +699,14 @@ export function ExpensesTab() {
     return groups;
   }, [expenses]);
 
-  const splitLabel = (type: SplitType) => {
-    if (type === 'equal') return '平分';
-    if (type === 'full_other') return '對方全額';
+  const splitLabel = (exp: ExpenseItem) => {
+    const count = Object.keys(exp.splits || {}).length;
+    if (exp.splitType === 'equal') {
+      return count > 0 && count < participants.length ? `指定平分 (${count}人)` : '平分';
+    }
+    if (exp.splitType === 'full_other') {
+      return count === 1 && exp.splits?.[exp.paidByUid] !== undefined ? '自行全額' : '單人全額';
+    }
     return '自訂分攤';
   };
 
@@ -689,7 +833,7 @@ export function ExpensesTab() {
                               {exp.category}
                             </span>
                             <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-canvas text-sand-ink border border-sea-foam/60">
-                              {splitLabel(exp.splitType)}
+                              {splitLabel(exp)}
                             </span>
                           </div>
                           <h3 className="text-sm font-semibold text-rock-dark truncate">
