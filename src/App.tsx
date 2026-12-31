@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AuthGate } from './components/AuthGate';
 import { BottomNav } from './components/BottomNav';
 import { ChecklistTab } from './components/ChecklistTab';
@@ -11,11 +11,19 @@ import { AuthProvider } from './contexts/AuthContext';
 import { CurrencyProvider } from './contexts/CurrencyContext';
 import { PwaUpdateProvider } from './contexts/PwaUpdateContext';
 import { UiProvider } from './contexts/UiContext';
+import {
+  captureQuickLinkFromLocation,
+  consumePendingQuickLink,
+  type QuickNotesSubTab,
+  type QuickShoppingDraft,
+} from './lib/quickLink';
 import type { ActiveTab } from './types';
 
 function MainShell() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('map');
   const [visitedTabs, setVisitedTabs] = useState<Set<ActiveTab>>(() => new Set(['map']));
+  const [pendingNotesSubTab, setPendingNotesSubTab] = useState<QuickNotesSubTab | null>(null);
+  const [pendingShoppingDraft, setPendingShoppingDraft] = useState<QuickShoppingDraft | null>(null);
 
   const handleSelectTab = (tab: ActiveTab) => {
     setActiveTab(tab);
@@ -26,6 +34,27 @@ function MainShell() {
       return next;
     });
   };
+
+  useEffect(() => {
+    const action = consumePendingQuickLink();
+    if (!action) return;
+
+    if (action.tab) {
+      setActiveTab(action.tab);
+      setVisitedTabs((prev) => {
+        if (prev.has(action.tab!)) return prev;
+        const next = new Set(prev);
+        next.add(action.tab!);
+        return next;
+      });
+    }
+    if (action.notesSubTab) {
+      setPendingNotesSubTab(action.notesSubTab);
+    }
+    if (action.shoppingDraft) {
+      setPendingShoppingDraft(action.shoppingDraft);
+    }
+  }, []);
 
   return (
     <div className="min-h-[100dvh] bg-canvas text-rock-dark relative">
@@ -50,7 +79,14 @@ function MainShell() {
       )}
       {visitedTabs.has('notes') && (
         <div className={activeTab === 'notes' ? 'block' : 'hidden'}>
-          <NotesTab />
+          <NotesTab
+            pendingSubTab={pendingNotesSubTab}
+            pendingShoppingDraft={pendingShoppingDraft}
+            onConsumeQuickAction={() => {
+              setPendingNotesSubTab(null);
+              setPendingShoppingDraft(null);
+            }}
+          />
         </div>
       )}
 
@@ -67,6 +103,10 @@ function MainShell() {
 }
 
 export default function App() {
+  useEffect(() => {
+    captureQuickLinkFromLocation();
+  }, []);
+
   return (
     <PwaUpdateProvider>
       <UiProvider>

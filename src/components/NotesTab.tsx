@@ -16,11 +16,12 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { useCurrency } from '../contexts/CurrencyContext';
 import { useUi } from '../contexts/UiContext';
 import { useFirestoreCollection } from '../hooks/useFirestoreCollection';
+import type { QuickNotesSubTab, QuickShoppingDraft } from '../lib/quickLink';
 import {
   DEFAULT_JP_CARDS,
   isSafeExternalUrl,
@@ -247,6 +248,7 @@ function NoteFormModal({
 
 interface ShoppingFormModalProps {
   initial?: ShoppingItem | null;
+  draft?: QuickShoppingDraft | null;
   onClose: () => void;
   onSave: (data: {
     itemName: string;
@@ -257,12 +259,20 @@ interface ShoppingFormModalProps {
   }) => Promise<void>;
 }
 
-function ShoppingFormModal({ initial, onClose, onSave }: ShoppingFormModalProps) {
-  const [itemName, setItemName] = useState(initial?.itemName ?? '');
-  const [storeName, setStoreName] = useState(initial?.storeName ?? '');
-  const [priceStr, setPriceStr] = useState(initial ? String(initial.estimatedJpy) : '');
-  const [qtyStr, setQtyStr] = useState(initial ? String(initial.quantity) : '1');
-  const [forWhom, setForWhom] = useState(initial?.forWhom ?? '自用');
+function ShoppingFormModal({ initial, draft, onClose, onSave }: ShoppingFormModalProps) {
+  const [itemName, setItemName] = useState(initial?.itemName ?? draft?.itemName ?? '');
+  const [storeName, setStoreName] = useState(initial?.storeName ?? draft?.storeName ?? '');
+  const [priceStr, setPriceStr] = useState(
+    initial
+      ? String(initial.estimatedJpy)
+      : draft?.estimatedJpy !== undefined
+        ? String(draft.estimatedJpy)
+        : ''
+  );
+  const [qtyStr, setQtyStr] = useState(
+    initial ? String(initial.quantity) : String(draft?.quantity ?? 1)
+  );
+  const [forWhom, setForWhom] = useState(initial?.forWhom ?? draft?.forWhom ?? '自用');
   const [saving, setSaving] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -313,6 +323,11 @@ function ShoppingFormModal({ initial, onClose, onSave }: ShoppingFormModalProps)
         </div>
 
         <div className="space-y-3.5">
+          {!initial && draft && (
+            <div className="px-3.5 py-2.5 rounded-2xl bg-sea-foam/65 border border-net-blue/20 text-xs text-net-blue font-medium leading-relaxed">
+              已從快捷連結自動帶入商品資訊，確認數量與對象後點「加入清單」即可！
+            </div>
+          )}
           <div>
             <label className="block text-xs font-medium text-sand-ink mb-1">品項名稱 *</label>
             <input
@@ -398,7 +413,17 @@ function ShoppingFormModal({ initial, onClose, onSave }: ShoppingFormModalProps)
   );
 }
 
-export function NotesTab() {
+interface NotesTabProps {
+  pendingSubTab?: QuickNotesSubTab | null;
+  pendingShoppingDraft?: QuickShoppingDraft | null;
+  onConsumeQuickAction?: () => void;
+}
+
+export function NotesTab({
+  pendingSubTab,
+  pendingShoppingDraft,
+  onConsumeQuickAction,
+}: NotesTabProps = {}) {
   const { user, members } = useAuth();
   const { activeRate } = useCurrency();
   const { confirm, showToast, priceIncludesTax, setPriceIncludesTax } = useUi();
@@ -433,7 +458,20 @@ export function NotesTab() {
   const [shoppingModal, setShoppingModal] = useState<{
     open: boolean;
     initial?: ShoppingItem | null;
+    draft?: QuickShoppingDraft | null;
   }>({ open: false });
+
+  useEffect(() => {
+    if (!pendingSubTab && !pendingShoppingDraft) return;
+    if (pendingSubTab) {
+      setSubTab(pendingSubTab);
+    }
+    if (pendingShoppingDraft) {
+      setSubTab('shopping');
+      setShoppingModal({ open: true, initial: null, draft: pendingShoppingDraft });
+    }
+    onConsumeQuickAction?.();
+  }, [pendingSubTab, pendingShoppingDraft, onConsumeQuickAction]);
 
   // Tax-free calculator state (priceIncludesTax synced globally via Settings / UiContext)
   const [includeBoughtInStore, setIncludeBoughtInStore] = useState<boolean>(false);
@@ -1498,6 +1536,7 @@ export function NotesTab() {
       {shoppingModal.open && (
         <ShoppingFormModal
           initial={shoppingModal.initial}
+          draft={shoppingModal.draft}
           onClose={() => setShoppingModal({ open: false })}
           onSave={async (data) => {
             try {
