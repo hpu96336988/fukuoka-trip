@@ -12,7 +12,7 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { useCurrency } from '../contexts/CurrencyContext';
 import { useUi } from '../contexts/UiContext';
@@ -129,6 +129,14 @@ function ExpenseFormModal({
   const [rateStr, setRateStr] = useState(
     initial ? String(initial.exchangeRate) : defaultRate.toFixed(4)
   );
+  const [rateManuallyEdited, setRateManuallyEdited] = useState(Boolean(initial));
+
+  // Auto-sync live/locked top rate into new expense form until user manually edits it
+  useEffect(() => {
+    if (!initial && !rateManuallyEdited) {
+      setRateStr(defaultRate.toFixed(4));
+    }
+  }, [initial, rateManuallyEdited, defaultRate]);
   const [paidByUid, setPaidByUid] = useState(
     initial?.paidByUid ?? currentUserUid ?? participants[0]?.uid ?? ''
   );
@@ -378,15 +386,31 @@ function ExpenseFormModal({
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-sand-ink mb-1">
-                匯率 (JPY→TWD)
-              </label>
+              <div className="flex items-center justify-between gap-1 mb-1">
+                <label className="text-xs font-medium text-sand-ink">匯率 (JPY→TWD)</label>
+                {rateStr !== defaultRate.toFixed(4) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRateStr(defaultRate.toFixed(4));
+                      setRateManuallyEdited(false);
+                    }}
+                    className="text-[10px] font-semibold text-net-blue hover:underline tabular-nums"
+                  >
+                    套用目前 {defaultRate.toFixed(4)}
+                  </button>
+                )}
+              </div>
               <input
                 type="number"
-                step="0.0005"
-                min="0.01"
+                inputMode="decimal"
+                step="any"
+                min="0.0001"
                 value={rateStr}
-                onChange={(e) => setRateStr(e.target.value)}
+                onChange={(e) => {
+                  setRateStr(e.target.value);
+                  setRateManuallyEdited(true);
+                }}
                 className="w-full px-3 py-2.5 rounded-xl bg-canvas border border-sea-foam/70 text-base sm:text-sm font-medium tabular-nums text-rock-dark outline-none focus:border-net-blue"
               />
             </div>

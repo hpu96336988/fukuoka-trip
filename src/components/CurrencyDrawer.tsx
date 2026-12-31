@@ -187,8 +187,9 @@ export function CurrencyDrawer() {
 
             <input
               type="number"
-              step="0.0005"
-              min="0.01"
+              inputMode="decimal"
+              step="any"
+              min="0.0001"
               value={customRate}
               onChange={(e) => {
                 setCustomRate(e.target.value);
