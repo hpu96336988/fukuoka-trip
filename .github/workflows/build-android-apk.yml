@@ -62,23 +62,23 @@ jobs:
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
           APK_PATH="android-twa/app/build/outputs/apk/release/app-release.apk"
           "$APKSIGNER" verify --print-certs "$APK_PATH"
-          cp "$APK_PATH" fukuoka-trip-android.apk
+          cp "$APK_PATH" CoTrip-android.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: fukuoka-trip-android-apk
-          path: fukuoka-trip-android.apk
+          name: cotrip-android-apk
+          path: CoTrip-android.apk
 
       - name: Publish Android APK to GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="android-latest"
-          NOTES="福岡行 Android 獨立 App（TWA 全螢幕版）。安裝一次後，日後新功能皆可直接於 App 內一鍵熱更新，無須重裝 APK。"
+          NOTES="CoTrip Android 獨立 App（TWA 全螢幕版）。安裝一次後，日後新功能皆可直接於 App 內一鍵熱更新，無須重裝 APK。"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" fukuoka-trip-android.apk --clobber
-            gh release edit "$TAG" --title "福岡行 Android App (v1.0.${{ github.run_number }})" --notes "$NOTES"
+            gh release upload "$TAG" CoTrip-android.apk --clobber
+            gh release edit "$TAG" --title "CoTrip Android App (v1.0.${{ github.run_number }})" --notes "$NOTES"
           else
-            gh release create "$TAG" fukuoka-trip-android.apk --title "福岡行 Android App (v1.0.${{ github.run_number }})" --notes "$NOTES"
+            gh release create "$TAG" CoTrip-android.apk --title "CoTrip Android App (v1.0.${{ github.run_number }})" --notes "$NOTES"
           fi

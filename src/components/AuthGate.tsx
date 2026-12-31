@@ -30,11 +30,11 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
       <div className="min-h-[100dvh] bg-canvas flex flex-col items-center justify-center px-6">
         <img
           src="./favicon.svg"
-          alt="福岡行"
+          alt="CoTrip"
           className="w-16 h-16 rounded-2xl shadow-float mb-4 animate-pulse"
         />
         <p className="text-sm text-sand-ink tracking-wide">
-          {verifyingAccess ? '正在確認旅伴存取權限...' : '正在載入福岡行共編行程...'}
+          {verifyingAccess ? '正在確認旅伴存取權限...' : '正在載入 CoTrip 共編行程...'}
         </p>
       </div>
     );
@@ -68,7 +68,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
           </div>
           <h1 className="text-xl font-semibold text-rock-dark mb-2">無權限存取此行程</h1>
           <p className="text-sm text-sand-ink leading-relaxed mb-4">
-            目前登入帳號不在這趟福岡行的白名單內，請確認是否使用正確的 Google 帳號。
+            目前登入帳號不在 CoTrip 的白名單內，請確認是否使用正確的 Google 帳號。
           </p>
           <div className="bg-canvas rounded-xl px-3.5 py-2.5 text-xs text-rock-dark mb-6 break-all">
             {user.email}
@@ -97,14 +97,14 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
           {/* Brand Beachcombing Shell & Wave Emblem */}
           <img
             src="./favicon.svg"
-            alt="福岡行海邊拾貝標誌"
+            alt="CoTrip 標誌"
             className="w-16 h-16 mx-auto mb-5 rounded-2xl shadow-float"
           />
 
           <p className="text-[11px] uppercase tracking-[0.26em] text-sea-ink font-semibold mb-1.5">
-            BEACHCOMBING · FUKUOKA
+            BEACHCOMBING · TRAVEL
           </p>
-          <h1 className="text-2xl font-bold text-rock-dark tracking-tight mb-2">福岡行</h1>
+          <h1 className="text-2xl font-bold text-rock-dark tracking-tight mb-2">CoTrip</h1>
           <p className="text-sm text-sand-ink leading-relaxed mb-7">
             海邊拾貝系・雙人自由行即時共編手冊
             <br />

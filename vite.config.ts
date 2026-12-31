@@ -46,9 +46,9 @@ export default defineConfig({
       registerType: 'prompt',
       includeAssets: ['favicon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png'],
       manifest: {
-        name: '福岡行 · Fukuoka Trip',
-        short_name: '福岡行',
-        description: '海邊拾貝風格・雙人福岡自由行即時共編旅遊手冊',
+        name: 'CoTrip',
+        short_name: 'CoTrip',
+        description: '海邊拾貝風格・雙人自由行即時共編旅遊手冊',
         theme_color: '#406591',
         background_color: '#F7F9FB',
         lang: 'zh-Hant',

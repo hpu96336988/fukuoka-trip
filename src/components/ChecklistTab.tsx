@@ -557,7 +557,7 @@ export function ChecklistTab() {
               {scope === 'shared' ? '共同待辦清單目前是空的' : '個人行李清單目前是空的'}
             </p>
             <p className="text-xs text-sand-ink mb-4">
-              可以手動新增項目，或一鍵匯入附官方連結與時程的福岡行前完整範本！
+              可以手動新增項目，或一鍵匯入附官方連結與時程的行前完整範本！
             </p>
             <button
               type="button"
@@ -565,7 +565,7 @@ export function ChecklistTab() {
               onClick={() => void handleSeedAndEnrich()}
               className="px-4 py-2.5 rounded-xl bg-sea-foam text-net-blue text-xs font-semibold hover:bg-sea-foam/80 transition"
             >
-              一鍵匯入福岡行前完整清單（含官方網頁連結）
+              一鍵匯入行前完整清單（含官方網頁連結）
             </button>
           </div>
         ) : filteredItems.length === 0 ? (

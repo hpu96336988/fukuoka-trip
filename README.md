@@ -1,6 +1,6 @@
-# 福岡行 · Fukuoka Trip 共編旅遊 PWA
+# CoTrip 共編旅遊 PWA
 
-專為**雙人（或小團體）福岡自由行**打造的 Mobile-First 跨裝置即時共編旅遊網頁應用程式（PWA）。採用日式簡約、低飽和度莫蘭迪海系 **「海邊拾貝（Beachcombing）」** 視覺風格，結合 Firebase 即時同步與離線持久快取，讓旅伴在手機與電腦上都能順暢規劃行程、查詢地圖、分帳記帳與離線查閱重要資訊。
+專為**雙人（或小團體）自由行**打造的 Mobile-First 跨裝置即時共編旅遊網頁應用程式（PWA）。採用日式簡約、低飽和度莫蘭迪海系 **「海邊拾貝（Beachcombing）」** 視覺風格，結合 Firebase 即時同步與離線持久快取，讓旅伴在手機與電腦上都能順暢規劃行程、查詢地圖、分帳記帳與離線查閱重要資訊。
 
 - **API 管控清單**：請見 [API_INVENTORY.md](./API_INVENTORY.md)
 
@@ -57,7 +57,7 @@
 - **雙子分頁**：
   - **共同待辦（`shared`）**：旅伴即時同步，打勾後自動記錄並顯示完成者名稱。
   - **個人清單（`personal`）**：依登入者 UID 隔離，僅自己可見。
-- 支援分類標籤（證件、預約、衣物、電器、其他）、**行內直接編輯文字**、**刪除後即時復原 Toast** 與 **一鍵匯入福岡行前常用清單**。
+- 支援分類標籤（證件、預約、衣物、電器、其他）、**行內直接編輯文字**、**刪除後即時復原 Toast** 與 **一鍵匯入行前常用清單**。
 
 ### 4. 分頁三：分帳記帳（Expenses）
 - **總花費與自動結算卡**：顯示旅程總花費（JPY 與折合 TWD），並依每筆消費的付款人、匯率與分攤比例，自動算出 **「誰應該給誰多少台幣／日幣」**。
@@ -116,7 +116,7 @@
 | :--- | :--- | :--- |
 | **環境變數金鑰（Secrets）** | Repo 上方 **Settings** → 左側 **Secrets and variables** → **Actions** → **Repository secrets** | 存放 8 組 `VITE_*` 真實金鑰供自動建置注入（輪換金鑰後須同步更新此處） |
 | **GitHub Pages 發佈來源** | Repo 上方 **Settings** → 左側 **Pages** → **Build and deployment** | 將 Source 設為 **GitHub Actions** |
-| **自動部署紀錄與手動觸發** | Repo 上方 **Actions** → **Deploy Fukuoka Trip PWA to GitHub Pages** | 查看建置／部署狀態，或按右上角 **Run workflow** 手動重跑部署 |
+| **自動部署紀錄與手動觸發** | Repo 上方 **Actions** → **Deploy CoTrip PWA to GitHub Pages** | 查看建置／部署狀態，或按右上角 **Run workflow** 手動重跑部署 |
 
 ### 4. 本機專案設定檔位置一覽
 

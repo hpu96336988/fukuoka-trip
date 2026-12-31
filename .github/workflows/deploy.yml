@@ -1,4 +1,4 @@
-name: Deploy Fukuoka Trip PWA to GitHub Pages
+name: Deploy CoTrip PWA to GitHub Pages
 
 on:
   push:
