@@ -119,9 +119,8 @@ export function PwaUpdateProvider({ children }: { children: ReactNode }) {
 
       // Wait briefly if a new SW just started installing
       const installing = reg.installing;
-      if (installing) {
+      if (installing && installing.state !== 'installed' && installing.state !== 'redundant') {
         await new Promise<void>((resolve) => {
-          const timeout = window.setTimeout(resolve, 4000);
           const onStateChange = () => {
             if (installing.state === 'installed' || installing.state === 'redundant') {
               window.clearTimeout(timeout);
@@ -129,6 +128,10 @@ export function PwaUpdateProvider({ children }: { children: ReactNode }) {
               resolve();
             }
           };
+          const timeout = window.setTimeout(() => {
+            installing.removeEventListener('statechange', onStateChange);
+            resolve();
+          }, 8000);
           installing.addEventListener('statechange', onStateChange);
         });
       }

@@ -222,11 +222,24 @@ export function SettingsModal() {
   const [newCompanionName, setNewCompanionName] = useState('');
   const [renamingUid, setRenamingUid] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
+  const [mergeSelections, setMergeSelections] = useState<Record<string, string>>({});
+  const [companionBusy, setCompanionBusy] = useState(false);
   const [adminExpanded, setAdminExpanded] = useState(false);
 
   const companionsRef = useRef<HTMLElement | null>(null);
   const preferencesRef = useRef<HTMLElement | null>(null);
   const adminRef = useRef<HTMLElement | null>(null);
+
+  // Reset transient inline states whenever the modal closes
+  useEffect(() => {
+    if (!isSettingsOpen) {
+      setRenamingUid(null);
+      setRenameDraft('');
+      setNewCompanionName('');
+      setMergeSelections({});
+      setCompanionBusy(false);
+    }
+  }, [isSettingsOpen]);
 
   useEffect(() => {
     if (!isSettingsOpen || !settingsFocusSection) return;
@@ -276,7 +289,8 @@ export function SettingsModal() {
 
   const handleRenameSubmit = async (uid: string) => {
     const trimmed = renameDraft.trim();
-    if (!trimmed) return;
+    if (!trimmed || companionBusy) return;
+    setCompanionBusy(true);
     try {
       await renameMember(uid, trimmed);
       setRenamingUid(null);
@@ -284,16 +298,20 @@ export function SettingsModal() {
       showToast({ message: `已將暱稱更新為「${trimmed}」`, tone: 'success' });
     } catch {
       showToast({ message: '更新暱稱失敗，請稍後再試', tone: 'error' });
+    } finally {
+      setCompanionBusy(false);
     }
   };
 
   const handleMergePlaceholder = async (placeholder: TripMember, target: TripMember) => {
+    if (companionBusy) return;
     const ok = await confirm({
       title: `合併「${placeholder.displayName}」至「${target.displayName}」？`,
       description: `將把「${placeholder.displayName}」所有分帳消費與分攤紀錄轉移至已登入帳號「${target.displayName}」，並移除此預先旅伴。`,
       confirmLabel: '合併帳目',
     });
     if (!ok) return;
+    setCompanionBusy(true);
     try {
       const moved = await mergePlaceholderMember(
         placeholder.uid,
@@ -309,34 +327,44 @@ export function SettingsModal() {
       });
     } catch {
       showToast({ message: '合併失敗，請稍後再試', tone: 'error' });
+    } finally {
+      setCompanionBusy(false);
     }
   };
 
   const handleRemovePlaceholder = async (placeholder: TripMember) => {
-    if (db) {
-      const snap = await getDocs(collection(db, 'expenses'));
-      const refCount = snap.docs.filter((d) => {
-        const exp = d.data() as Omit<ExpenseItem, 'id'>;
-        return exp.paidByUid === placeholder.uid || Boolean(exp.splits?.[placeholder.uid]);
-      }).length;
-      if (refCount > 0) {
-        showToast({
-          message: `「${placeholder.displayName}」已有 ${refCount} 筆消費關聯，請先按「合併」轉移至真實旅伴再移除。`,
-          tone: 'error',
-          durationMs: 4200,
-        });
-        return;
+    if (companionBusy) return;
+    setCompanionBusy(true);
+    try {
+      if (db) {
+        const snap = await getDocs(collection(db, 'expenses'));
+        const refCount = snap.docs.filter((d) => {
+          const exp = d.data() as Omit<ExpenseItem, 'id'>;
+          return exp.paidByUid === placeholder.uid || Boolean(exp.splits?.[placeholder.uid]);
+        }).length;
+        if (refCount > 0) {
+          showToast({
+            message: `「${placeholder.displayName}」已有 ${refCount} 筆消費關聯，請先按「合併」轉移至真實旅伴再移除。`,
+            tone: 'error',
+            durationMs: 4200,
+          });
+          return;
+        }
       }
-    }
 
-    const ok = await confirm({
-      title: `移除旅伴「${placeholder.displayName}」？`,
-      confirmLabel: '移除',
-      destructive: true,
-    });
-    if (ok) {
-      await removePlaceholderMember(placeholder.uid);
-      showToast({ message: `已移除「${placeholder.displayName}」`, tone: 'info' });
+      const ok = await confirm({
+        title: `移除旅伴「${placeholder.displayName}」？`,
+        confirmLabel: '移除',
+        destructive: true,
+      });
+      if (ok) {
+        await removePlaceholderMember(placeholder.uid);
+        showToast({ message: `已移除「${placeholder.displayName}」`, tone: 'info' });
+      }
+    } catch {
+      showToast({ message: '移除旅伴失敗，請稍後再試', tone: 'error' });
+    } finally {
+      setCompanionBusy(false);
     }
   };
 
@@ -392,7 +420,7 @@ export function SettingsModal() {
         </div>
 
         {/* Scrollable Content */}
-        <div className="flex-1 overflow-y-auto space-y-4 pr-0.5">
+        <div className="flex-1 overflow-y-auto overscroll-contain space-y-4 pr-0.5">
           {/* 1. My Profile & Nickname */}
           <section className="bg-canvas rounded-2xl p-4 border border-sea-foam/60 space-y-3">
             <div className="flex items-center justify-between gap-2">
@@ -493,8 +521,8 @@ export function SettingsModal() {
                 const mergeTargets = m.isPlaceholder
                   ? realLoggedMembers.filter((rm) => rm.uid !== user?.uid)
                   : [];
-                const fallbackMergeTarget =
-                  mergeTargets[0] ?? (m.isPlaceholder ? realLoggedMembers[0] : undefined);
+                const selectedMergeUid = mergeSelections[m.uid] ?? mergeTargets[0]?.uid ?? '';
+                const selectedMergeTarget = mergeTargets.find((rm) => rm.uid === selectedMergeUid) ?? mergeTargets[0];
 
                 return (
                   <div
@@ -547,25 +575,50 @@ export function SettingsModal() {
                             </span>
                           )}
                         </span>
-                        <div className="flex items-center gap-1 shrink-0">
-                          {m.isPlaceholder && fallbackMergeTarget && (
-                            <button
-                              type="button"
-                              onClick={() => void handleMergePlaceholder(m, fallbackMergeTarget)}
-                              className="px-2 py-1 rounded-lg bg-sea-foam/75 text-net-blue text-[11px] font-semibold inline-flex items-center gap-1"
-                              title={`將帳目合併至 ${fallbackMergeTarget.displayName}`}
-                            >
-                              <GitMerge className="w-3 h-3" />
-                              合併至 {fallbackMergeTarget.displayName}
-                            </button>
+                        <div className="flex items-center gap-1 shrink-0 flex-wrap justify-end">
+                          {m.isPlaceholder && selectedMergeTarget && (
+                            <div className="flex items-center gap-1">
+                              {mergeTargets.length > 1 && (
+                                <select
+                                  aria-label={`選擇「${m.displayName}」要合併至哪位旅伴`}
+                                  value={selectedMergeTarget.uid}
+                                  onChange={(e) =>
+                                    setMergeSelections((prev) => ({
+                                      ...prev,
+                                      [m.uid]: e.target.value,
+                                    }))
+                                  }
+                                  className="px-1.5 py-1 rounded-lg bg-canvas border border-sea-foam text-[11px] font-medium text-rock-dark outline-none focus:border-net-blue"
+                                >
+                                  {mergeTargets.map((target) => (
+                                    <option key={target.uid} value={target.uid}>
+                                      {target.displayName}
+                                    </option>
+                                  ))}
+                                </select>
+                              )}
+                              <button
+                                type="button"
+                                disabled={companionBusy}
+                                onClick={() => void handleMergePlaceholder(m, selectedMergeTarget)}
+                                className="px-2 py-1 rounded-lg bg-sea-foam/75 text-net-blue text-[11px] font-semibold inline-flex items-center gap-1 disabled:opacity-50"
+                                title={`將帳目合併至 ${selectedMergeTarget.displayName}`}
+                              >
+                                <GitMerge className="w-3 h-3" />
+                                {mergeTargets.length > 1
+                                  ? '合併'
+                                  : `合併至 ${selectedMergeTarget.displayName}`}
+                              </button>
+                            </div>
                           )}
                           <button
                             type="button"
+                            disabled={companionBusy}
                             onClick={() => {
                               setRenamingUid(m.uid);
                               setRenameDraft(m.displayName);
                             }}
-                            className="p-1.5 rounded-lg text-sand-ink hover:text-net-blue"
+                            className="p-1.5 rounded-lg text-sand-ink hover:text-net-blue disabled:opacity-50"
                             aria-label={`修改${m.displayName}暱稱`}
                           >
                             <Pencil className="w-3.5 h-3.5" />
@@ -573,8 +626,9 @@ export function SettingsModal() {
                           {m.isPlaceholder && (
                             <button
                               type="button"
+                              disabled={companionBusy}
                               onClick={() => void handleRemovePlaceholder(m)}
-                              className="p-1.5 rounded-lg text-sand-ink hover:text-terracotta-ink"
+                              className="p-1.5 rounded-lg text-sand-ink hover:text-terracotta-ink disabled:opacity-50"
                               aria-label={`移除${m.displayName}`}
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -591,10 +645,17 @@ export function SettingsModal() {
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
-                if (!newCompanionName.trim()) return;
-                await addCompanionPlaceholder(newCompanionName);
-                setNewCompanionName('');
-                showToast({ message: '已新增預先旅伴', tone: 'success' });
+                if (!newCompanionName.trim() || companionBusy) return;
+                setCompanionBusy(true);
+                try {
+                  await addCompanionPlaceholder(newCompanionName);
+                  setNewCompanionName('');
+                  showToast({ message: '已新增預先旅伴', tone: 'success' });
+                } catch {
+                  showToast({ message: '新增預先旅伴失敗，請稍後再試', tone: 'error' });
+                } finally {
+                  setCompanionBusy(false);
+                }
               }}
               className="flex gap-1.5"
             >
@@ -607,7 +668,7 @@ export function SettingsModal() {
               />
               <button
                 type="submit"
-                disabled={!newCompanionName.trim()}
+                disabled={!newCompanionName.trim() || companionBusy}
                 className="px-3 py-2 rounded-xl bg-net-blue text-white text-xs font-semibold inline-flex items-center gap-1 shrink-0 disabled:opacity-50"
               >
                 <UserPlus className="w-3.5 h-3.5" />
@@ -672,6 +733,12 @@ export function SettingsModal() {
                   onChange={(e) => {
                     setCustomRate(e.target.value);
                     if (!isLocked) setLocked(true);
+                  }}
+                  onBlur={() => {
+                    const parsed = parseFloat(customRate);
+                    if (isLocked && (Number.isNaN(parsed) || parsed <= 0)) {
+                      setLocked(false);
+                    }
                   }}
                   aria-label="自訂匯率"
                   className={`w-24 text-right text-base sm:text-xs font-semibold tabular-nums px-2.5 py-1.5 rounded-xl border outline-none ${

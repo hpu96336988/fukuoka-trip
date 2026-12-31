@@ -237,6 +237,7 @@ export function MapTab() {
     items: itinerary,
     addItem: addItinerary,
     batchAddItems: batchAddItinerary,
+    batchUpdateItems: batchUpdateItinerary,
     updateItem: updateItinerary,
     deleteItem: deleteItinerary,
   } = useFirestoreCollection<ItineraryItem>('itinerary', (a, b) =>
@@ -356,6 +357,19 @@ export function MapTab() {
     return Math.max(3, extraDays, maxFromDb);
   }, [planItinerary, activePlan, extraDays]);
 
+  // Target plan days count for ItineraryFormModal even when triggered from "全部口袋名單"
+  const modalDaysCount = useMemo(() => {
+    const targetPlanId = activePlanId ?? itineraryPlans[0]?.id ?? DEFAULT_LEGACY_PLAN_ID;
+    const targetPlan = itineraryPlans.find((p) => p.id === targetPlanId) ?? null;
+    const maxFromTarget = itinerary
+      .filter((item) => (item.planId ?? DEFAULT_LEGACY_PLAN_ID) === targetPlanId)
+      .reduce((max, item) => Math.max(max, item.day), 0);
+    if (targetPlan) {
+      return Math.max(1, targetPlan.daysCount, maxFromTarget);
+    }
+    return Math.max(daysCount, maxFromTarget);
+  }, [activePlanId, itineraryPlans, itinerary, daysCount]);
+
   const placeById = useMemo(() => {
     const map = new Map<string, Place>();
     for (const p of places) map.set(p.id, p);
@@ -426,6 +440,19 @@ export function MapTab() {
     () => membersWithLocation.find((m) => m.uid === user?.uid)?.location ?? null,
     [membersWithLocation, user?.uid]
   );
+  const myLocationRef = useRef(myLocation);
+  useEffect(() => {
+    myLocationRef.current = myLocation;
+  }, [myLocation]);
+
+  // Tick every 30s while companion locations exist so relative times & live-pulse staleness stay accurate
+  const [locationClockNow, setLocationClockNow] = useState<number>(() => Date.now());
+  useEffect(() => {
+    if (membersWithLocation.length === 0) return;
+    setLocationClockNow(Date.now());
+    const timer = window.setInterval(() => setLocationClockNow(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, [membersWithLocation.length]);
 
   // Live GPS watcher (throttled to >= 15s OR >= 15m movement to preserve battery & Firestore quota)
   useEffect(() => {
@@ -457,9 +484,18 @@ export function MapTab() {
           updatedAt: now,
         });
       },
-      () => {
-        showToast({ message: '無法讀取即時定位，請檢查瀏覽器定位權限', tone: 'error' });
-        setIsLiveSharing(false);
+      (err) => {
+        // Only disable sharing on explicit permission denial; ignore transient indoor/subway GPS timeouts
+        if (err.code === err.PERMISSION_DENIED) {
+          showToast({ message: '無法讀取即時定位，請檢查瀏覽器定位權限', tone: 'error' });
+          setIsLiveSharing(false);
+          if (myLocationRef.current) {
+            void updateMyLocation({
+              ...myLocationRef.current,
+              isLive: false,
+            });
+          }
+        }
       },
       { enableHighAccuracy: true, maximumAge: 10000, timeout: 15000 }
     );
@@ -474,10 +510,10 @@ export function MapTab() {
       setIsLiveSharing(false);
       lastLiveWriteRef.current = null;
       if (myLocation) {
+        // Preserve original GPS updatedAt timestamp so stale coordinates aren't marked "剛剛更新"
         void updateMyLocation({
           ...myLocation,
           isLive: false,
-          updatedAt: Date.now(),
         });
       }
       showToast({ message: '已暫停即時位置更新（保留最後打卡點）', tone: 'info' });
@@ -788,18 +824,25 @@ export function MapTab() {
     const [moved] = reordered.splice(index, 1);
     reordered.splice(targetIdx, 0, moved);
 
-    try {
-      await Promise.all(
-        reordered.map((item, idx) =>
-          item.order !== idx
-            ? updateItinerary(item.id, {
+    const now = Date.now();
+    const updates = reordered
+      .map((item, idx) =>
+        item.order !== idx
+          ? {
+              id: item.id,
+              data: {
                 order: idx,
                 updatedBy: currentUserName,
-                updatedAt: Date.now(),
-              })
-            : Promise.resolve()
-        )
-      );
+                updatedAt: now,
+              },
+            }
+          : null
+      )
+      .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+
+    if (updates.length === 0) return;
+    try {
+      await batchUpdateItinerary(updates);
     } catch {
       showToast({ message: '更新排序失敗', tone: 'error' });
     }
@@ -970,7 +1013,7 @@ export function MapTab() {
                 const loc = member.location!;
                 const isSelected = selectedMemberUid === member.uid;
                 const isRecentlyLive =
-                  loc.isLive && Date.now() - loc.updatedAt < 5 * 60 * 1000;
+                  loc.isLive && locationClockNow - loc.updatedAt < 5 * 60 * 1000;
                 return (
                   <AdvancedMarker
                     key={`member-${member.uid}`}
@@ -1634,7 +1677,10 @@ export function MapTab() {
                   <button
                     type="button"
                     onClick={() => {
-                      setPlaceModal({ open: true, initial: previewPlace });
+                      setPlaceModal({
+                        open: true,
+                        initial: { ...previewPlace, bookingUrl: previewPlace.website },
+                      });
                       setPreviewPlace(null);
                     }}
                     className="py-2.5 px-3 rounded-xl bg-canvas border border-sea-foam/70 text-rock-dark text-xs font-semibold"
@@ -1683,19 +1729,19 @@ export function MapTab() {
                     <span
                       className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
                         selectedMember.location.isLive &&
-                        Date.now() - selectedMember.location.updatedAt < 5 * 60 * 1000
+                        locationClockNow - selectedMember.location.updatedAt < 5 * 60 * 1000
                           ? 'bg-net-blue text-white'
                           : 'bg-sea-foam text-net-blue'
                       }`}
                     >
                       {selectedMember.location.isLive &&
-                      Date.now() - selectedMember.location.updatedAt < 5 * 60 * 1000
+                      locationClockNow - selectedMember.location.updatedAt < 5 * 60 * 1000
                         ? '即時位置'
                         : '位置打卡'}
                     </span>
                   </div>
                   <p className="text-xs text-sand-ink mt-0.5 tabular-nums">
-                    {formatRelativeTime(selectedMember.location.updatedAt)}更新
+                    {formatRelativeTime(selectedMember.location.updatedAt, locationClockNow)}更新
                     {myLocation && selectedMember.uid !== user?.uid
                       ? ` · 距離你 ${formatDistance(
                           distanceMeters(
@@ -1845,12 +1891,13 @@ export function MapTab() {
 
               <a
                 href={
-                  selectedPlace.googleMapsUrl ||
-                  buildGoogleMapsSearchUrl(
-                    selectedPlace.name,
-                    selectedPlace.lat,
-                    selectedPlace.lng
-                  )
+                  isSafeExternalUrl(selectedPlace.googleMapsUrl)
+                    ? selectedPlace.googleMapsUrl
+                    : buildGoogleMapsSearchUrl(
+                        selectedPlace.name,
+                        selectedPlace.lat,
+                        selectedPlace.lng
+                      )
                 }
                 target="_blank"
                 rel="noopener noreferrer"
@@ -2381,8 +2428,9 @@ export function MapTab() {
                 }
                 showToast({ message: `已新增「${data.name}」`, tone: 'success' });
               }
-            } catch {
+            } catch (err) {
               showToast({ message: '儲存地點失敗，請稍後再試', tone: 'error' });
+              throw err;
             }
           }}
         />
@@ -2396,7 +2444,7 @@ export function MapTab() {
             itineraryPlans[0]?.name ||
             '每日行程'
           }
-          daysCount={daysCount}
+          daysCount={modalDaysCount}
           places={places}
           defaultDay={selectedDay ?? 1}
           initialItem={itineraryModal.initial}
@@ -2454,8 +2502,9 @@ export function MapTab() {
                 setDayBoundsTrigger((t) => t + 1);
                 showToast({ message: `已排入 Day ${data.day}`, tone: 'success' });
               }
-            } catch {
+            } catch (err) {
               showToast({ message: '儲存行程失敗，請稍後再試', tone: 'error' });
+              throw err;
             }
           }}
         />
@@ -2498,6 +2547,7 @@ export function MapTab() {
         <LocationShareModal
           currentUserUid={user?.uid}
           membersWithLocation={membersWithLocation}
+          now={locationClockNow}
           isLiveSharing={isLiveSharing}
           isCheckingIn={isCheckingIn}
           statusDraft={statusDraft}

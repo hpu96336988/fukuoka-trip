@@ -112,7 +112,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const existingData = snap.exists() ? (snap.data() as Partial<TripMember>) : null;
         const keptName = existingData?.displayName?.trim() || fallbackName;
 
-        await setDoc(
+        // Read succeeded (from server or offline persistentLocalCache): unblock UI immediately
+        if (active) {
+          setAccessDenied(false);
+          setVerifyingAccess(false);
+        }
+
+        // Sync member profile in background so offline startup never deadlocks waiting for server ack
+        void setDoc(
           memberRef,
           {
             uid: user.uid,
@@ -123,11 +130,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             updatedAt: Date.now(),
           },
           { merge: true }
-        );
-        if (active) {
-          setAccessDenied(false);
-          setVerifyingAccess(false);
-        }
+        ).catch((writeErr: unknown) => {
+          const fsWriteErr = writeErr as FirestoreError;
+          if (active && fsWriteErr.code === 'permission-denied') {
+            setAccessDenied(true);
+          }
+        });
       } catch (err: unknown) {
         const fsErr = err as FirestoreError;
         if (active) {
@@ -183,10 +191,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setAuthError(null);
     setAccessDenied(false);
     try {
-      const result = await signInWithPopup(auth, googleProvider);
-      if (result.user) {
-        setUser(result.user);
-      }
+      // Rely on onAuthStateChanged to set user + verifyingAccess atomically so MainShell never flashes before whitelist check
+      await signInWithPopup(auth, googleProvider);
     } catch (error: unknown) {
       const code = (error as { code?: string })?.code ?? 'unknown';
       const msg = (error as { message?: string })?.message ?? '';
@@ -260,15 +266,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     async (fromUid: string, toUid: string, toName: string): Promise<number> => {
       if (!db || fromUid === toUid) return 0;
       const snap = await getDocs(collection(db, 'expenses'));
-      const batch = writeBatch(db);
-      let migrated = 0;
+
+      const updates: {
+        ref: (typeof snap.docs)[number]['ref'];
+        payload: Record<string, unknown>;
+      }[] = [];
 
       snap.docs.forEach((docSnap) => {
         const exp = docSnap.data() as Omit<ExpenseItem, 'id'>;
         const touchesPayer = exp.paidByUid === fromUid;
-        const touchesSplit = exp.splits && fromUid in exp.splits;
+        const touchesSplit = Boolean(exp.splits && fromUid in exp.splits);
         if (!touchesPayer && !touchesSplit) return;
 
+        const targetAlreadyInSplit = Boolean(exp.splits && toUid in exp.splits);
         const nextSplits: Record<string, number> = { ...(exp.splits ?? {}) };
         if (touchesSplit) {
           const amt = nextSplits[fromUid] ?? 0;
@@ -276,17 +286,41 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           nextSplits[toUid] = Number(((nextSplits[toUid] ?? 0) + amt).toFixed(2));
         }
 
-        batch.update(docSnap.ref, {
+        const payload: Record<string, unknown> = {
           paidByUid: touchesPayer ? toUid : exp.paidByUid,
           paidByName: touchesPayer ? toName : exp.paidByName,
           splits: nextSplits,
-        });
-        migrated++;
+        };
+
+        // If merging combined two split entries into one person, shares are no longer equal -> switch to custom
+        if (touchesSplit && targetAlreadyInSplit && exp.splitType !== 'custom') {
+          payload.splitType = 'custom';
+        }
+
+        updates.push({ ref: docSnap.ref, payload });
       });
 
-      batch.delete(doc(db, 'members', fromUid));
-      await batch.commit();
-      return migrated;
+      // Commit in <=400-op chunks to stay safely below Firestore's 500-op batch limit
+      const CHUNK_SIZE = 400;
+      if (updates.length === 0) {
+        const batch = writeBatch(db);
+        batch.delete(doc(db, 'members', fromUid));
+        await batch.commit();
+        return 0;
+      }
+
+      for (let i = 0; i < updates.length; i += CHUNK_SIZE) {
+        const slice = updates.slice(i, i + CHUNK_SIZE);
+        const isLast = i + CHUNK_SIZE >= updates.length;
+        const batch = writeBatch(db);
+        slice.forEach(({ ref, payload }) => batch.update(ref, payload));
+        if (isLast) {
+          batch.delete(doc(db, 'members', fromUid));
+        }
+        await batch.commit();
+      }
+
+      return updates.length;
     },
     []
   );
@@ -302,13 +336,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       };
       if (typeof location.accuracy === 'number') cleanLocation.accuracy = location.accuracy;
       if (location.statusText?.trim()) cleanLocation.statusText = location.statusText.trim();
+      // Replace the `location` map atomically (not deep-merge) so cleared statusText/accuracy are deleted
       await setDoc(
         doc(db, 'members', user.uid),
         {
           location: cleanLocation,
           updatedAt: Date.now(),
         },
-        { merge: true }
+        { mergeFields: ['location', 'updatedAt'] }
       );
     },
     [user]

@@ -50,6 +50,7 @@ export function formatRelativeTime(ts: number, now = Date.now()): string {
 interface LocationShareModalProps {
   currentUserUid?: string;
   membersWithLocation: TripMember[];
+  now?: number;
   isLiveSharing: boolean;
   isCheckingIn: boolean;
   statusDraft: string;
@@ -64,6 +65,7 @@ interface LocationShareModalProps {
 export function LocationShareModal({
   currentUserUid,
   membersWithLocation,
+  now = Date.now(),
   isLiveSharing,
   isCheckingIn,
   statusDraft,
@@ -120,7 +122,7 @@ export function LocationShareModal({
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto space-y-4 pr-0.5">
+        <div className="flex-1 overflow-y-auto overscroll-contain space-y-4 pr-0.5">
           {/* Status Note Input + Quick Chips */}
           <section className="bg-canvas rounded-2xl p-3.5 border border-sea-foam/60 space-y-2.5">
             <label className="block text-xs font-semibold text-rock-dark">
@@ -255,7 +257,7 @@ export function LocationShareModal({
                 {membersWithLocation.map((m) => {
                   const loc = m.location!;
                   const isMe = m.uid === currentUserUid;
-                  const recentlyLive = loc.isLive && Date.now() - loc.updatedAt < 5 * 60 * 1000;
+                  const recentlyLive = loc.isLive && now - loc.updatedAt < 5 * 60 * 1000;
                   return (
                     <button
                       key={m.uid}
@@ -310,7 +312,7 @@ export function LocationShareModal({
                         )}
                         <p className="text-[11px] text-sand-ink mt-0.5 flex items-center gap-1 tabular-nums">
                           <Clock className="w-3 h-3 text-sea-ink" />
-                          {formatRelativeTime(loc.updatedAt)}更新
+                          {formatRelativeTime(loc.updatedAt, now)}更新
                         </p>
                       </div>
 

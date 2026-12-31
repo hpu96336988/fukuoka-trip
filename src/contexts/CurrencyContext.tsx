@@ -42,11 +42,14 @@ function loadStoredState(): StoredRateState {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<StoredRateState>;
+      const rawCustom = typeof parsed.customRate === 'string' ? parsed.customRate : '';
+      const parsedCustom = parseFloat(rawCustom);
+      const hasValidCustom = !Number.isNaN(parsedCustom) && parsedCustom > 0;
       return {
         liveRate: typeof parsed.liveRate === 'number' && parsed.liveRate > 0 ? parsed.liveRate : FALLBACK_RATE,
         lastUpdated: typeof parsed.lastUpdated === 'number' ? parsed.lastUpdated : null,
-        isLocked: Boolean(parsed.isLocked),
-        customRate: typeof parsed.customRate === 'string' && parsed.customRate ? parsed.customRate : '0.212',
+        isLocked: Boolean(parsed.isLocked) && hasValidCustom,
+        customRate: hasValidCustom ? rawCustom : '0.212',
       };
     }
   } catch {

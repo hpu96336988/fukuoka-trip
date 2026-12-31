@@ -137,10 +137,12 @@ export function ImportPlacesModal({
   const [importing, setImporting] = useState(false);
   const [progressText, setProgressText] = useState<string | null>(null);
   const [resultMsg, setResultMsg] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [unresolvedNames, setUnresolvedNames] = useState<string[]>([]);
 
   const handleCsvFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
@@ -151,7 +153,7 @@ export function ImportPlacesModal({
 
   const handleImportCsvOrText = async () => {
     const trimmed = pastedText.trim();
-    if (!trimmed) return;
+    if (!trimmed || importing) return;
 
     const isCsv = trimmed.includes(',') && /title|url|名稱/i.test(trimmed.split('\n')[0] ?? '');
     const entries = isCsv
@@ -166,21 +168,25 @@ export function ImportPlacesModal({
 
     setImporting(true);
     setResultMsg(null);
+    setErrorMsg(null);
     setUnresolvedNames([]);
 
     let skipped = 0;
     const unresolved: string[] = [];
     const batchPayloads: Omit<Place, 'id'>[] = [];
+    const seenInBatch = new Set<string>();
     const baseTime = Date.now();
 
     try {
       for (let i = 0; i < entries.length; i++) {
         const entry = entries[i];
+        const normTitle = entry.title.trim().toLowerCase();
         setProgressText(`正在定位 ${i + 1} / ${entries.length}：${entry.title}`);
-        if (isAlreadyImported({ name: entry.title }, existingPlaces)) {
+        if (isAlreadyImported({ name: entry.title }, existingPlaces) || seenInBatch.has(normTitle)) {
           skipped++;
           continue;
         }
+        seenInBatch.add(normTitle);
         const resolved = await resolvePlaceViaGoogleMaps(entry.title);
         if (!resolved) {
           unresolved.push(entry.title);
@@ -219,6 +225,9 @@ export function ImportPlacesModal({
       if (unresolved.length === 0) {
         window.setTimeout(() => onClose(), 950);
       }
+    } catch {
+      setProgressText(null);
+      setErrorMsg('批次匯入失敗，請檢查網路連線後再試一次。');
     } finally {
       setImporting(false);
     }
@@ -257,7 +266,7 @@ export function ImportPlacesModal({
           </button>
         </div>
 
-        <div className="flex-1 flex flex-col space-y-3 overflow-y-auto">
+        <div className="flex-1 flex flex-col space-y-3 overflow-y-auto overscroll-contain">
           <label className="flex items-center justify-center gap-2 py-3.5 px-4 rounded-2xl border-2 border-dashed border-sea-blue/50 bg-canvas text-xs font-semibold text-net-blue cursor-pointer hover:bg-sea-foam/30 transition">
             <Upload className="w-4 h-4" />
             <FileSpreadsheet className="w-4 h-4" />
@@ -287,6 +296,11 @@ export function ImportPlacesModal({
             <p className="text-xs text-net-blue flex items-center gap-1.5">
               <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
               <span className="truncate">{progressText}</span>
+            </p>
+          )}
+          {errorMsg && (
+            <p className="text-xs font-semibold text-terracotta-ink bg-terracotta/12 px-3 py-2 rounded-xl">
+              {errorMsg}
             </p>
           )}
           {resultMsg && (

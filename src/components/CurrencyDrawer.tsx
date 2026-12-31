@@ -71,6 +71,16 @@ export function CurrencyDrawer() {
 
   if (!isDrawerOpen) return null;
 
+  const customRateNum = parseFloat(customRate);
+  const isCustomRateValid = !Number.isNaN(customRateNum) && customRateNum > 0;
+
+  const handleClose = () => {
+    if (isLocked && !isCustomRateValid) {
+      setLocked(false);
+    }
+    closeDrawer();
+  };
+
   const parsedInput = parseFloat(rawInput);
   const validInput = !Number.isNaN(parsedInput) && parsedInput >= 0;
 
@@ -109,12 +119,12 @@ export function CurrencyDrawer() {
       <button
         type="button"
         aria-label="關閉匯率抽屜"
-        onClick={closeDrawer}
+        onClick={handleClose}
         className="absolute inset-0 bg-rock-dark/35 backdrop-blur-[2px] animate-fade-in"
       />
 
       {/* Bottom Sheet */}
-      <div className="relative w-full max-w-lg bg-white rounded-t-[28px] shadow-sheet p-5 pb-sheet-safe animate-sheet-up max-h-[90dvh] overflow-y-auto">
+      <div className="relative w-full max-w-lg bg-white rounded-t-[28px] shadow-sheet p-5 pb-sheet-safe animate-sheet-up max-h-[90dvh] overflow-y-auto overscroll-contain">
         <div className="w-10 h-1 rounded-full bg-sand-shell/30 mx-auto mb-4" />
 
         {/* Header */}
@@ -151,7 +161,7 @@ export function CurrencyDrawer() {
             </button>
             <button
               type="button"
-              onClick={closeDrawer}
+              onClick={handleClose}
               className="p-2 rounded-full bg-canvas text-sand-ink hover:text-rock-dark transition"
               aria-label="關閉"
             >
@@ -180,7 +190,11 @@ export function CurrencyDrawer() {
               <div>
                 <p className="text-xs font-semibold text-rock-dark">手動鎖定自訂匯率</p>
                 <p className="text-[11px] text-sand-ink">
-                  {isLocked ? '目前使用自訂換匯成本（同步套用至分帳）' : '目前跟隨即時網路匯率'}
+                  {isLocked
+                    ? isCustomRateValid
+                      ? '目前使用自訂換匯成本（同步套用至分帳）'
+                      : '請輸入大於 0 的匯率（目前暫用即時匯率）'
+                    : '目前跟隨即時網路匯率'}
                 </p>
               </div>
             </button>
@@ -194,6 +208,11 @@ export function CurrencyDrawer() {
               onChange={(e) => {
                 setCustomRate(e.target.value);
                 if (!isLocked) setLocked(true);
+              }}
+              onBlur={() => {
+                if (isLocked && !isCustomRateValid) {
+                  setLocked(false);
+                }
               }}
               aria-label="自訂日幣匯率"
               className={`w-24 text-right text-base sm:text-sm font-semibold tabular-nums px-2.5 py-1.5 rounded-xl border outline-none transition ${

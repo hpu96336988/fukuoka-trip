@@ -104,7 +104,10 @@ export function UiProvider({ children }: { children: ReactNode }) {
 
   const confirm = useCallback((options: ConfirmOptions): Promise<boolean> => {
     return new Promise<boolean>((resolve) => {
-      setConfirmState({ options, resolve });
+      setConfirmState((prev) => {
+        prev?.resolve(false);
+        return { options, resolve };
+      });
     });
   }, []);
 

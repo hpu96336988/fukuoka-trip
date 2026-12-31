@@ -241,8 +241,8 @@ function ExpenseFormModal({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim() || numericAmount <= 0) return;
-    if (splitType === 'custom' && Math.abs(customDiff) > 1) return;
+    if (saving || !title.trim() || numericAmount <= 0) return;
+    if (splitType === 'custom' && Math.abs(customDiff) > 0.01) return;
 
     const payer = participants.find((p) => p.uid === paidByUid);
     setSaving(true);
@@ -253,15 +253,17 @@ function ExpenseFormModal({
         currency,
         exchangeRate: numericRate,
         paidByUid,
-        paidByName: payer?.displayName ?? '旅伴',
+        paidByName: payer?.displayName ?? initial?.paidByName ?? '旅伴',
         splitType,
         splits: computedSplits,
         category,
-        date,
+        date: date || getTodayIso(),
         note: note.trim() || undefined,
         createdAt: initial?.createdAt ?? Date.now(),
       });
       onClose();
+    } catch {
+      // Keep modal open so user can retry after parent error toast
     } finally {
       setSaving(false);
     }
@@ -277,7 +279,7 @@ function ExpenseFormModal({
       />
       <form
         onSubmit={handleSubmit}
-        className="relative w-full max-w-lg bg-white rounded-t-[28px] sm:rounded-3xl p-5 pb-sheet-safe sm:pb-6 max-h-[90dvh] overflow-y-auto shadow-sheet animate-sheet-up"
+        className="relative w-full max-w-lg bg-white rounded-t-[28px] sm:rounded-3xl p-5 pb-sheet-safe sm:pb-6 max-h-[90dvh] overflow-y-auto overscroll-contain shadow-sheet animate-sheet-up"
       >
         <div className="flex items-center justify-between mb-4">
           <h3 className="text-lg font-bold text-rock-dark flex items-center gap-2">
@@ -380,6 +382,7 @@ function ExpenseFormModal({
               <label className="block text-xs font-medium text-sand-ink mb-1">日期</label>
               <input
                 type="date"
+                required
                 value={date}
                 onChange={(e) => setDate(e.target.value)}
                 className="w-full px-3 py-2.5 rounded-xl bg-canvas border border-sea-foam/70 text-base sm:text-sm tabular-nums text-rock-dark outline-none focus:border-net-blue"
@@ -435,7 +438,13 @@ function ExpenseFormModal({
                 <button
                   key={p.uid}
                   type="button"
-                  onClick={() => setPaidByUid(p.uid)}
+                  onClick={() => {
+                    setPaidByUid(p.uid);
+                    if (!initial && fullBearerUid === p.uid) {
+                      const nextOther = participants.find((m) => m.uid !== p.uid);
+                      if (nextOther) setFullBearerUid(nextOther.uid);
+                    }
+                  }}
                   className={`px-3.5 py-2 rounded-xl text-xs font-semibold border transition ${
                     paidByUid === p.uid
                       ? 'bg-net-blue text-white border-net-blue'
@@ -581,10 +590,10 @@ function ExpenseFormModal({
                 </span>
                 <span
                   className={`font-semibold ${
-                    Math.abs(customDiff) <= 1 ? 'text-net-blue' : 'text-terracotta-ink'
+                    Math.abs(customDiff) <= 0.01 ? 'text-net-blue' : 'text-terracotta-ink'
                   }`}
                 >
-                  {Math.abs(customDiff) <= 1
+                  {Math.abs(customDiff) <= 0.01
                     ? '金額相符 ✓'
                     : `尚差 ${customDiff > 0 ? '+' : ''}${customDiff}`}
                 </span>
@@ -637,7 +646,7 @@ function ExpenseFormModal({
               saving ||
               !title.trim() ||
               numericAmount <= 0 ||
-              (splitType === 'custom' && Math.abs(customDiff) > 1)
+              (splitType === 'custom' && Math.abs(customDiff) > 0.01)
             }
             className="flex-[2] py-3 rounded-2xl bg-net-blue text-white text-sm font-semibold shadow-float disabled:opacity-50"
           >
@@ -963,8 +972,9 @@ export function ExpensesTab() {
                 await addItem(data);
                 showToast({ message: `已新增「${data.title}」`, tone: 'success' });
               }
-            } catch {
+            } catch (err) {
               showToast({ message: '儲存記帳失敗，請稍後再試', tone: 'error' });
+              throw err;
             }
           }}
         />

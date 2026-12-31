@@ -615,6 +615,43 @@ export function isSafeExternalUrl(url?: string): boolean {
   return /^https?:\/\//i.test(url.trim());
 }
 
+/**
+ * Normalize user-entered external URLs:
+ * - Empty string -> { url: undefined }
+ * - Missing scheme (e.g. "tabelog.com/...") -> auto-prepends "https://"
+ * - Rejects non-http(s) schemes (e.g. "htps://", "javascript:", "line://") or malformed domains
+ */
+export function normalizeExternalUrl(raw?: string): { url?: string; error?: string } {
+  const trimmed = (raw ?? '').trim();
+  if (!trimmed) return { url: undefined };
+  if (/\s/.test(trimmed)) {
+    return { error: '網址不可包含空白字元' };
+  }
+
+  let candidate = trimmed;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(trimmed)) {
+    if (!/^https?:\/\//i.test(trimmed)) {
+      return { error: '網址請以 https:// 或 http:// 開頭' };
+    }
+  } else {
+    candidate = `https://${trimmed}`;
+  }
+
+  try {
+    const parsed = new URL(candidate);
+    if (
+      (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') ||
+      !parsed.hostname ||
+      !parsed.hostname.includes('.')
+    ) {
+      return { error: '請輸入有效的網址（例：https://example.com）' };
+    }
+    return { url: candidate };
+  } catch {
+    return { error: '請輸入有效的網址（例：https://example.com）' };
+  }
+}
+
 export function isFukuokaCoord(lat: number, lng: number): boolean {
   return lat >= 33.1 && lat <= 34.0 && lng >= 129.9 && lng <= 131.2;
 }

@@ -3,6 +3,7 @@ import { useState } from 'react';
 import {
   buildGoogleMapsSearchUrl,
   FUKUOKA_CENTER,
+  normalizeExternalUrl,
   PLACE_CATEGORIES,
   type Place,
   type PlaceCategory,
@@ -44,17 +45,36 @@ export function PlaceFormModal({
   const [openingHours, setOpeningHours] = useState(initialPlace?.openingHours ?? '');
   const [isRainyBackup, setIsRainyBackup] = useState(Boolean(initialPlace?.isRainyBackup));
   const [notes, setNotes] = useState(initialPlace?.notes ?? '');
+  const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) return;
+    if (saving || !name.trim()) return;
+
     const parsedLat = parseFloat(lat);
     const parsedLng = parseFloat(lng);
     const finalLat = Number.isNaN(parsedLat) ? FUKUOKA_CENTER.lat : parsedLat;
     const finalLng = Number.isNaN(parsedLng) ? FUKUOKA_CENTER.lng : parsedLng;
+    if (finalLat < -90 || finalLat > 90 || finalLng < -180 || finalLng > 180) {
+      setFormError('座標超出有效範圍（緯度需介於 -90～90，經度需介於 -180～180），請確認沒有填反。');
+      return;
+    }
+
+    const normalizedMaps = normalizeExternalUrl(googleMapsUrl);
+    if (normalizedMaps.error) {
+      setFormError(`Google Maps 連結錯誤：${normalizedMaps.error}`);
+      return;
+    }
+    const normalizedBooking = normalizeExternalUrl(bookingUrl);
+    if (normalizedBooking.error) {
+      setFormError(`訂位／官網連結錯誤：${normalizedBooking.error}`);
+      return;
+    }
+    setFormError(null);
+
     const finalUrl =
-      googleMapsUrl.trim() || buildGoogleMapsSearchUrl(name.trim(), finalLat, finalLng);
+      normalizedMaps.url || buildGoogleMapsSearchUrl(name.trim(), finalLat, finalLng);
 
     setSaving(true);
     try {
@@ -66,12 +86,14 @@ export function PlaceFormModal({
         lng: finalLng,
         address: address.trim() || undefined,
         googleMapsUrl: finalUrl,
-        bookingUrl: bookingUrl.trim() || undefined,
+        bookingUrl: normalizedBooking.url,
         openingHours: openingHours.trim() || undefined,
         isRainyBackup,
         notes: notes.trim(),
       });
       onClose();
+    } catch {
+      // Keep modal open on Firestore save failure
     } finally {
       setSaving(false);
     }
@@ -87,7 +109,7 @@ export function PlaceFormModal({
       />
       <form
         onSubmit={handleSubmit}
-        className="relative w-full max-w-lg bg-white rounded-t-[28px] sm:rounded-3xl p-5 pb-sheet-safe sm:pb-6 max-h-[90dvh] overflow-y-auto shadow-sheet animate-sheet-up"
+        className="relative w-full max-w-lg bg-white rounded-t-[28px] sm:rounded-3xl p-5 pb-sheet-safe sm:pb-6 max-h-[90dvh] overflow-y-auto overscroll-contain shadow-sheet animate-sheet-up"
       >
         <div className="flex items-center justify-between mb-4">
           <h3 className="text-lg font-bold text-rock-dark flex items-center gap-2">
@@ -176,9 +198,13 @@ export function PlaceFormModal({
               <label className="block text-xs font-medium text-sand-ink mb-1">緯度 (Lat)</label>
               <input
                 type="number"
+                inputMode="decimal"
                 step="any"
                 value={lat}
-                onChange={(e) => setLat(e.target.value)}
+                onChange={(e) => {
+                  setLat(e.target.value);
+                  if (formError) setFormError(null);
+                }}
                 className="w-full px-3 py-2 rounded-xl bg-canvas border border-sea-foam/70 text-base sm:text-xs tabular-nums text-rock-dark outline-none focus:border-net-blue"
               />
             </div>
@@ -186,9 +212,13 @@ export function PlaceFormModal({
               <label className="block text-xs font-medium text-sand-ink mb-1">經度 (Lng)</label>
               <input
                 type="number"
+                inputMode="decimal"
                 step="any"
                 value={lng}
-                onChange={(e) => setLng(e.target.value)}
+                onChange={(e) => {
+                  setLng(e.target.value);
+                  if (formError) setFormError(null);
+                }}
                 className="w-full px-3 py-2 rounded-xl bg-canvas border border-sea-foam/70 text-base sm:text-xs tabular-nums text-rock-dark outline-none focus:border-net-blue"
               />
             </div>
@@ -196,12 +226,18 @@ export function PlaceFormModal({
 
           <div>
             <label className="block text-xs font-medium text-sand-ink mb-1">
-              Google Maps 連結（留空自動產生）
+              Google Maps 連結（留空自動產生，可自動補 https://）
             </label>
             <input
-              type="url"
+              type="text"
+              inputMode="url"
+              autoCapitalize="none"
+              autoCorrect="off"
               value={googleMapsUrl}
-              onChange={(e) => setGoogleMapsUrl(e.target.value)}
+              onChange={(e) => {
+                setGoogleMapsUrl(e.target.value);
+                if (formError) setFormError(null);
+              }}
               placeholder="https://maps.google.com/..."
               className="w-full px-3 py-2 rounded-xl bg-canvas border border-sea-foam/70 text-base sm:text-xs text-rock-dark outline-none focus:border-net-blue"
             />
@@ -209,16 +245,28 @@ export function PlaceFormModal({
 
           <div>
             <label className="block text-xs font-medium text-sand-ink mb-1">
-              訂位／官網連結（選填）
+              訂位／官網連結（選填，可自動補 https://）
             </label>
             <input
-              type="url"
+              type="text"
+              inputMode="url"
+              autoCapitalize="none"
+              autoCorrect="off"
               value={bookingUrl}
-              onChange={(e) => setBookingUrl(e.target.value)}
+              onChange={(e) => {
+                setBookingUrl(e.target.value);
+                if (formError) setFormError(null);
+              }}
               placeholder="https://...（餐廳官網、HotPepper、Tabelog 等）"
               className="w-full px-3 py-2 rounded-xl bg-canvas border border-sea-foam/70 text-base sm:text-xs text-rock-dark outline-none focus:border-net-blue"
             />
           </div>
+
+          {formError && (
+            <p className="text-xs text-terracotta-ink bg-terracotta/12 rounded-xl px-3 py-2 font-medium">
+              {formError}
+            </p>
+          )}
 
           <button
             type="button"

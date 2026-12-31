@@ -21,6 +21,7 @@ import {
   STARTER_PERSONAL_CHECKLIST,
   STARTER_SHARED_CHECKLIST,
   isSafeExternalUrl,
+  normalizeExternalUrl,
   type ChecklistItem,
   type ChecklistLink,
   type ChecklistScope,
@@ -76,6 +77,7 @@ export function ChecklistTab() {
   const [editingLinks, setEditingLinks] = useState<ChecklistLink[]>([]);
   const [editNewLinkLabel, setEditNewLinkLabel] = useState<string>('');
   const [editNewLinkUrl, setEditNewLinkUrl] = useState<string>('');
+  const [savingEdit, setSavingEdit] = useState(false);
 
   const currentMember = members.find((m) => m.uid === user?.uid);
   const currentUserName =
@@ -147,19 +149,19 @@ export function ChecklistTab() {
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newTitle.trim() || !user) return;
+    if (submitting || !newTitle.trim() || !user) return;
 
     let links: ChecklistLink[] | undefined;
-    const trimmedUrl = newLinkUrl.trim();
-    if (trimmedUrl) {
-      if (!isSafeExternalUrl(trimmedUrl)) {
-        showToast({ message: '網址請以 https:// 或 http:// 開頭', tone: 'error' });
+    if (showAddLink && newLinkUrl.trim()) {
+      const normalized = normalizeExternalUrl(newLinkUrl);
+      if (normalized.error || !normalized.url) {
+        showToast({ message: normalized.error ?? '網址格式不正確', tone: 'error' });
         return;
       }
       links = [
         {
-          label: newLinkLabel.trim() || defaultLinkLabel(trimmedUrl),
-          url: trimmedUrl,
+          label: newLinkLabel.trim() || defaultLinkLabel(normalized.url),
+          url: normalized.url,
         },
       ];
     }
@@ -210,17 +212,17 @@ export function ChecklistTab() {
   };
 
   const handleAddEditingLink = () => {
-    const trimmedUrl = editNewLinkUrl.trim();
-    if (!trimmedUrl) return;
-    if (!isSafeExternalUrl(trimmedUrl)) {
-      showToast({ message: '網址請以 https:// 或 http:// 開頭', tone: 'error' });
+    if (!editNewLinkUrl.trim()) return;
+    const normalized = normalizeExternalUrl(editNewLinkUrl);
+    if (normalized.error || !normalized.url) {
+      showToast({ message: normalized.error ?? '網址格式不正確', tone: 'error' });
       return;
     }
     setEditingLinks((prev) => [
       ...prev,
       {
-        label: editNewLinkLabel.trim() || defaultLinkLabel(trimmedUrl),
-        url: trimmedUrl,
+        label: editNewLinkLabel.trim() || defaultLinkLabel(normalized.url!),
+        url: normalized.url!,
       },
     ]);
     setEditNewLinkLabel('');
@@ -229,21 +231,22 @@ export function ChecklistTab() {
 
   const handleSaveEdit = async (item: ChecklistItem) => {
     const trimmed = editingText.trim();
-    if (!trimmed) return;
+    if (!trimmed || savingEdit) return;
 
     const finalLinks = [...editingLinks];
-    const pendingUrl = editNewLinkUrl.trim();
-    if (pendingUrl) {
-      if (!isSafeExternalUrl(pendingUrl)) {
-        showToast({ message: '網址請以 https:// 或 http:// 開頭', tone: 'error' });
+    if (editNewLinkUrl.trim()) {
+      const normalized = normalizeExternalUrl(editNewLinkUrl);
+      if (normalized.error || !normalized.url) {
+        showToast({ message: normalized.error ?? '網址格式不正確', tone: 'error' });
         return;
       }
       finalLinks.push({
-        label: editNewLinkLabel.trim() || defaultLinkLabel(pendingUrl),
-        url: pendingUrl,
+        label: editNewLinkLabel.trim() || defaultLinkLabel(normalized.url),
+        url: normalized.url,
       });
     }
 
+    setSavingEdit(true);
     try {
       await updateItem(item.id, {
         title: trimmed,
@@ -258,6 +261,8 @@ export function ChecklistTab() {
       setEditNewLinkUrl('');
     } catch {
       showToast({ message: '更新項目失敗', tone: 'error' });
+    } finally {
+      setSavingEdit(false);
     }
   };
 
@@ -486,9 +491,17 @@ export function ChecklistTab() {
             )}
             <button
               type="button"
-              onClick={() => setShowAddLink((prev) => !prev)}
+              onClick={() =>
+                setShowAddLink((prev) => {
+                  if (prev) {
+                    setNewLinkLabel('');
+                    setNewLinkUrl('');
+                  }
+                  return !prev;
+                })
+              }
               className={`shrink-0 px-2.5 py-1 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 transition ml-auto ${
-                showAddLink || newLinkUrl.trim()
+                showAddLink
                   ? 'bg-sea-foam text-net-blue'
                   : 'bg-canvas text-sand-ink hover:text-net-blue'
               }`}
@@ -504,14 +517,17 @@ export function ChecklistTab() {
                 value={newLinkLabel}
                 onChange={(e) => setNewLinkLabel(e.target.value)}
                 placeholder="按鈕名稱（例：官網訂位）"
-                className="px-3 py-2 rounded-xl bg-canvas border border-sea-foam/70 text-sm text-rock-dark placeholder:text-sand-ink/80 outline-none focus:border-net-blue"
+                className="px-3 py-2 rounded-xl bg-canvas border border-sea-foam/70 text-base sm:text-sm text-rock-dark placeholder:text-sand-ink/80 outline-none focus:border-net-blue"
               />
               <input
-                type="url"
+                type="text"
+                inputMode="url"
+                autoCapitalize="none"
+                autoCorrect="off"
                 value={newLinkUrl}
                 onChange={(e) => setNewLinkUrl(e.target.value)}
-                placeholder="https://...（貼上參考或辦理網址）"
-                className="sm:col-span-2 px-3 py-2 rounded-xl bg-canvas border border-sea-foam/70 text-sm text-rock-dark placeholder:text-sand-ink/80 outline-none focus:border-net-blue"
+                placeholder="貼上網址（例：tabelog.com/...，自動補 https://）"
+                className="sm:col-span-2 px-3 py-2 rounded-xl bg-canvas border border-sea-foam/70 text-base sm:text-sm text-rock-dark placeholder:text-sand-ink/80 outline-none focus:border-net-blue"
               />
             </div>
           )}
@@ -640,7 +656,7 @@ export function ChecklistTab() {
                         value={editingDueHint}
                         onChange={(e) => setEditingDueHint(e.target.value)}
                         placeholder="建議時程（例：出發前 1 週）"
-                        className="w-full px-2.5 py-1.5 rounded-xl bg-canvas border border-sea-foam/80 text-xs text-rock-dark outline-none focus:border-net-blue"
+                        className="w-full px-2.5 py-1.5 rounded-xl bg-canvas border border-sea-foam/80 text-base sm:text-xs text-rock-dark outline-none focus:border-net-blue"
                       />
 
                       {editingLinks.length > 0 && (
@@ -672,15 +688,18 @@ export function ChecklistTab() {
                           value={editNewLinkLabel}
                           onChange={(e) => setEditNewLinkLabel(e.target.value)}
                           placeholder="新增連結名稱（選填）"
-                          className="sm:w-32 px-2.5 py-1.5 rounded-xl bg-canvas border border-sea-foam/80 text-xs text-rock-dark outline-none focus:border-net-blue"
+                          className="sm:w-32 px-2.5 py-1.5 rounded-xl bg-canvas border border-sea-foam/80 text-base sm:text-xs text-rock-dark outline-none focus:border-net-blue"
                         />
                         <div className="flex-1 flex gap-1.5">
                           <input
-                            type="url"
+                            type="text"
+                            inputMode="url"
+                            autoCapitalize="none"
+                            autoCorrect="off"
                             value={editNewLinkUrl}
                             onChange={(e) => setEditNewLinkUrl(e.target.value)}
-                            placeholder="新增網址 https://..."
-                            className="flex-1 min-w-0 px-2.5 py-1.5 rounded-xl bg-canvas border border-sea-foam/80 text-xs text-rock-dark outline-none focus:border-net-blue"
+                            placeholder="新增網址（自動補 https://）"
+                            className="flex-1 min-w-0 px-2.5 py-1.5 rounded-xl bg-canvas border border-sea-foam/80 text-base sm:text-xs text-rock-dark outline-none focus:border-net-blue"
                           />
                           <button
                             type="button"

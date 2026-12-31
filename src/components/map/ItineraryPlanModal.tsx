@@ -134,18 +134,25 @@ export function ItineraryPlanModal({
   const [tab, setTab] = useState<'manage' | 'import'>(initialTab);
   const [newName, setNewName] = useState('');
   const [newDesc, setNewDesc] = useState('');
-  const [newDays, setNewDays] = useState(5);
+  const [newDaysStr, setNewDaysStr] = useState('5');
   const [creating, setCreating] = useState(false);
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
   const [editDesc, setEditDesc] = useState('');
-  const [editDays, setEditDays] = useState(5);
+  const [editDaysStr, setEditDaysStr] = useState('5');
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const [jsonText, setJsonText] = useState('');
   const [importing, setImporting] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
   const [copiedExport, setCopiedExport] = useState(false);
+
+  const clampDays = (raw: string) => {
+    const parsed = Math.round(Number(raw));
+    if (Number.isNaN(parsed) || parsed < 1) return 1;
+    return Math.min(21, parsed);
+  };
 
   const parsedImport = useMemo(() => parsePlanJson(jsonText), [jsonText]);
 
@@ -154,18 +161,19 @@ export function ItineraryPlanModal({
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newName.trim()) return;
+    if (creating || !newName.trim()) return;
     setCreating(true);
     try {
       const createdId = await onCreatePlan({
         name: newName.trim(),
         description: newDesc.trim() || undefined,
-        daysCount: Math.max(1, Math.min(21, newDays)),
+        daysCount: clampDays(newDaysStr),
         createdBy: currentUserName,
         createdAt: Date.now(),
       });
       setNewName('');
       setNewDesc('');
+      setNewDaysStr('5');
       if (createdId) {
         onSelectPlan(createdId, 1);
         onClose();
@@ -176,13 +184,13 @@ export function ItineraryPlanModal({
   };
 
   const handleSaveEdit = async (id: string) => {
-    if (!editName.trim()) return;
+    if (busyId || !editName.trim()) return;
     setBusyId(id);
     try {
       await onUpdatePlan(id, {
         name: editName.trim(),
         description: editDesc.trim() || undefined,
-        daysCount: Math.max(1, Math.min(21, editDays)),
+        daysCount: clampDays(editDaysStr),
       });
       setEditingId(null);
     } finally {
@@ -190,19 +198,49 @@ export function ItineraryPlanModal({
     }
   };
 
+  const handleDuplicateWithGuard = async (
+    sourcePlanId: string,
+    sourceName: string,
+    daysCount: number
+  ) => {
+    if (busyId) return;
+    setBusyId(sourcePlanId);
+    try {
+      await onDuplicatePlan(sourcePlanId, sourceName, daysCount);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleDeleteWithGuard = async (plan: ItineraryPlan) => {
+    if (busyId) return;
+    setBusyId(plan.id);
+    try {
+      await onDeletePlan(plan);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const handleImportJson = async () => {
-    if (!parsedImport.data || !db) return;
+    if (importing || !parsedImport.data || !db) return;
     setImporting(true);
+    setImportError(null);
     try {
       const payload = parsedImport.data;
       const now = Date.now();
+      const normalizeStopDay = (raw: unknown) =>
+        Math.max(1, Math.min(21, Math.round(Number(raw) || 1)));
       const maxDayInStops = payload.itinerary.reduce(
-        (m, s) => Math.max(m, Number(s.day) || 1),
+        (m, s) => Math.max(m, normalizeStopDay(s.day)),
         1
       );
-      const finalDaysCount = Math.max(payload.daysCount ?? maxDayInStops, maxDayInStops);
+      const finalDaysCount = Math.min(
+        21,
+        Math.max(payload.daysCount ?? maxDayInStops, maxDayInStops)
+      );
 
-      // 1. Resolve / create places (dedupe by normalized name, enrich bookingUrl if missing)
+      // 1. Resolve / create places (dedupe by normalized name across both existing & incoming places)
       const existingByName = new Map<string, Place>();
       for (const p of places) {
         existingByName.set(p.name.trim().toLowerCase(), p);
@@ -213,7 +251,10 @@ export function ItineraryPlanModal({
         placeIdByNormName.set(norm, p.id);
       }
 
-      const batch = writeBatch(db);
+      type BatchOp =
+        | { kind: 'set'; ref: ReturnType<typeof doc>; data: Record<string, unknown> }
+        | { kind: 'update'; ref: ReturnType<typeof doc>; data: Record<string, unknown> };
+      const ops: BatchOp[] = [];
       let addedPlaces = 0;
       let updatedPlaces = 0;
 
@@ -225,7 +266,7 @@ export function ItineraryPlanModal({
         createdAt: now,
       };
       if (payload.description) planDoc.description = payload.description;
-      batch.set(planRef, planDoc);
+      ops.push({ kind: 'set', ref: planRef, data: planDoc });
 
       for (let i = 0; i < (payload.places?.length ?? 0); i++) {
         const rawPlace = payload.places![i];
@@ -247,9 +288,14 @@ export function ItineraryPlanModal({
             patch.openingHours = rawPlace.openingHours.trim();
           }
           if (Object.keys(patch).length > 0) {
-            batch.update(doc(db, 'places', existing.id), patch);
+            ops.push({ kind: 'update', ref: doc(db, 'places', existing.id), data: patch });
             updatedPlaces++;
           }
+          continue;
+        }
+
+        // Intra-batch deduplication: skip duplicate place entries in the same JSON payload
+        if (placeIdByNormName.has(norm)) {
           continue;
         }
 
@@ -284,7 +330,7 @@ export function ItineraryPlanModal({
         if (safeBooking) placeDoc.bookingUrl = safeBooking;
         if (rawPlace.openingHours?.trim()) placeDoc.openingHours = rawPlace.openingHours.trim();
 
-        batch.set(placeRef, placeDoc);
+        ops.push({ kind: 'set', ref: placeRef, data: placeDoc });
         placeIdByNormName.set(norm, placeRef.id);
         addedPlaces++;
       }
@@ -293,7 +339,7 @@ export function ItineraryPlanModal({
       const dayOrderCounter = new Map<number, number>();
       let addedStops = 0;
       for (const rawStop of payload.itinerary) {
-        const day = Math.max(1, Math.min(21, Math.round(Number(rawStop.day) || 1)));
+        const day = normalizeStopDay(rawStop.day);
         const order = dayOrderCounter.get(day) ?? 0;
         dayOrderCounter.set(day, order + 1);
 
@@ -324,17 +370,29 @@ export function ItineraryPlanModal({
         if (isSafeExternalUrl(rawStop.bookingUrl)) {
           stopDoc.bookingUrl = rawStop.bookingUrl!.trim();
         }
-        batch.set(stopRef, stopDoc);
+        ops.push({ kind: 'set', ref: stopRef, data: stopDoc });
         addedStops++;
       }
 
-      await batch.commit();
+      // Commit in <=400-op chunks to stay safely below Firestore's 500-op batch limit
+      const CHUNK_SIZE = 400;
+      for (let i = 0; i < ops.length; i += CHUNK_SIZE) {
+        const batch = writeBatch(db);
+        const slice = ops.slice(i, i + CHUNK_SIZE);
+        for (const op of slice) {
+          if (op.kind === 'set') batch.set(op.ref, op.data);
+          else batch.update(op.ref, op.data);
+        }
+        await batch.commit();
+      }
 
       const parts = [`已建立方案「${payload.planName}」（${addedStops} 筆行程）`];
       if (addedPlaces > 0) parts.push(`新增 ${addedPlaces} 個地點`);
       if (updatedPlaces > 0) parts.push(`補齊 ${updatedPlaces} 個地點連結`);
       onImported(planRef.id, parts.join('，'));
       onClose();
+    } catch {
+      setImportError('匯入寫入失敗，請檢查網路連線後再試一次。');
     } finally {
       setImporting(false);
     }
@@ -396,11 +454,13 @@ export function ItineraryPlanModal({
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center">
       <button
         type="button"
-        onClick={onClose}
+        onClick={() => {
+          if (!importing && !creating && !busyId) onClose();
+        }}
         aria-label="關閉視窗"
         className="absolute inset-0 bg-rock-dark/35 backdrop-blur-[2px] animate-fade-in"
       />
-      <div className="relative w-full max-w-lg bg-white rounded-t-[28px] sm:rounded-3xl p-5 pb-sheet-safe sm:pb-6 max-h-[90dvh] overflow-y-auto shadow-sheet animate-sheet-up">
+      <div className="relative w-full max-w-lg bg-white rounded-t-[28px] sm:rounded-3xl p-5 pb-sheet-safe sm:pb-6 max-h-[90dvh] overflow-y-auto overscroll-contain shadow-sheet animate-sheet-up">
         <div className="flex items-center justify-between mb-4">
           <h3 className="text-lg font-bold text-rock-dark flex items-center gap-2">
             <FolderKanban className="w-5 h-5 text-net-blue" />
@@ -408,9 +468,10 @@ export function ItineraryPlanModal({
           </h3>
           <button
             type="button"
+            disabled={importing || creating || Boolean(busyId)}
             onClick={onClose}
             aria-label="關閉"
-            className="p-2 rounded-full bg-canvas text-sand-ink hover:text-rock-dark"
+            className="p-2 rounded-full bg-canvas text-sand-ink hover:text-rock-dark disabled:opacity-50"
           >
             <X className="w-4 h-4" />
           </button>
@@ -470,10 +531,11 @@ export function ItineraryPlanModal({
                   </button>
                   <button
                     type="button"
+                    disabled={Boolean(busyId)}
                     onClick={() =>
-                      void onDuplicatePlan(DEFAULT_LEGACY_PLAN_ID, '預設行程', 5)
+                      void handleDuplicateWithGuard(DEFAULT_LEGACY_PLAN_ID, '預設行程', 5)
                     }
-                    className="p-2 rounded-xl bg-white border border-sea-foam/70 text-sand-ink hover:text-net-blue"
+                    className="p-2 rounded-xl bg-white border border-sea-foam/70 text-sand-ink hover:text-net-blue disabled:opacity-50"
                     title="複製成新方案"
                     aria-label="複製成新方案"
                   >
@@ -507,7 +569,7 @@ export function ItineraryPlanModal({
                             value={editName}
                             onChange={(e) => setEditName(e.target.value)}
                             placeholder="方案名稱"
-                            className="w-full px-3 py-2 rounded-xl bg-white border border-sea-foam text-sm text-rock-dark outline-none focus:border-net-blue"
+                            className="w-full px-3 py-2 rounded-xl bg-white border border-sea-foam text-base sm:text-sm text-rock-dark outline-none focus:border-net-blue"
                           />
                           <div className="flex gap-2">
                             <input
@@ -515,15 +577,16 @@ export function ItineraryPlanModal({
                               value={editDesc}
                               onChange={(e) => setEditDesc(e.target.value)}
                               placeholder="簡短說明（選填）"
-                              className="flex-1 px-3 py-2 rounded-xl bg-white border border-sea-foam text-xs text-rock-dark outline-none focus:border-net-blue"
+                              className="flex-1 px-3 py-2 rounded-xl bg-white border border-sea-foam text-base sm:text-xs text-rock-dark outline-none focus:border-net-blue"
                             />
                             <input
                               type="number"
-                              min={1}
-                              max={21}
-                              value={editDays}
-                              onChange={(e) => setEditDays(Number(e.target.value) || 1)}
-                              className="w-16 px-2.5 py-2 rounded-xl bg-white border border-sea-foam text-xs text-center tabular-nums text-rock-dark outline-none focus:border-net-blue"
+                              inputMode="numeric"
+                              step="any"
+                              value={editDaysStr}
+                              onChange={(e) => setEditDaysStr(e.target.value)}
+                              onBlur={() => setEditDaysStr(String(clampDays(editDaysStr)))}
+                              className="w-16 px-2.5 py-2 rounded-xl bg-white border border-sea-foam text-base sm:text-xs text-center tabular-nums text-rock-dark outline-none focus:border-net-blue"
                               aria-label="天數"
                             />
                           </div>
@@ -573,10 +636,11 @@ export function ItineraryPlanModal({
                           <div className="flex items-center gap-1 shrink-0">
                             <button
                               type="button"
+                              disabled={Boolean(busyId)}
                               onClick={() =>
-                                void onDuplicatePlan(plan.id, plan.name, plan.daysCount)
+                                void handleDuplicateWithGuard(plan.id, plan.name, plan.daysCount)
                               }
-                              className="p-2 rounded-xl bg-white border border-sea-foam/70 text-sand-ink hover:text-net-blue"
+                              className="p-2 rounded-xl bg-white border border-sea-foam/70 text-sand-ink hover:text-net-blue disabled:opacity-50"
                               title="複製方案（建立備案 B）"
                               aria-label="複製方案"
                             >
@@ -584,13 +648,14 @@ export function ItineraryPlanModal({
                             </button>
                             <button
                               type="button"
+                              disabled={Boolean(busyId)}
                               onClick={() => {
                                 setEditingId(plan.id);
                                 setEditName(plan.name);
                                 setEditDesc(plan.description ?? '');
-                                setEditDays(plan.daysCount);
+                                setEditDaysStr(String(plan.daysCount));
                               }}
-                              className="p-2 rounded-xl bg-white border border-sea-foam/70 text-sand-ink hover:text-net-blue"
+                              className="p-2 rounded-xl bg-white border border-sea-foam/70 text-sand-ink hover:text-net-blue disabled:opacity-50"
                               title="重新命名或調整天數"
                               aria-label="編輯方案"
                             >
@@ -598,8 +663,9 @@ export function ItineraryPlanModal({
                             </button>
                             <button
                               type="button"
-                              onClick={() => void onDeletePlan(plan)}
-                              className="p-2 rounded-xl bg-white border border-sea-foam/70 text-sand-ink hover:text-terracotta-ink"
+                              disabled={Boolean(busyId)}
+                              onClick={() => void handleDeleteWithGuard(plan)}
+                              className="p-2 rounded-xl bg-white border border-sea-foam/70 text-sand-ink hover:text-terracotta-ink disabled:opacity-50"
                               title="刪除方案"
                               aria-label="刪除方案"
                             >
@@ -643,11 +709,13 @@ export function ItineraryPlanModal({
                   <span className="text-[11px] text-sand-ink">天數</span>
                   <input
                     type="number"
-                    min={1}
-                    max={21}
-                    value={newDays}
-                    onChange={(e) => setNewDays(Math.max(1, Number(e.target.value) || 1))}
-                    className="w-10 py-2 text-center text-base sm:text-xs font-semibold tabular-nums text-rock-dark outline-none"
+                    inputMode="numeric"
+                    step="any"
+                    value={newDaysStr}
+                    onChange={(e) => setNewDaysStr(e.target.value)}
+                    onBlur={() => setNewDaysStr(String(clampDays(newDaysStr)))}
+                    className="w-11 py-2 text-center text-base sm:text-xs font-semibold tabular-nums text-rock-dark outline-none"
+                    aria-label="天數"
                   />
                 </div>
               </div>
@@ -669,14 +737,17 @@ export function ItineraryPlanModal({
             <textarea
               rows={7}
               value={jsonText}
-              onChange={(e) => setJsonText(e.target.value)}
+              onChange={(e) => {
+                setJsonText(e.target.value);
+                if (importError) setImportError(null);
+              }}
               placeholder={'{\n  "planName": "福岡五日美食微醺",\n  "daysCount": 5,\n  "places": [...],\n  "itinerary": [...]\n}'}
-              className="w-full px-3 py-2.5 rounded-2xl bg-canvas border border-sea-foam/70 text-xs font-mono text-rock-dark outline-none focus:border-net-blue resize-y"
+              className="w-full px-3 py-2.5 rounded-2xl bg-canvas border border-sea-foam/70 text-base sm:text-xs font-mono text-rock-dark outline-none focus:border-net-blue resize-y"
             />
 
-            {parsedImport.error && (
+            {(parsedImport.error || importError) && (
               <p className="text-xs text-terracotta-ink bg-terracotta/12 rounded-xl px-3 py-2">
-                {parsedImport.error}
+                {importError ?? parsedImport.error}
               </p>
             )}
 

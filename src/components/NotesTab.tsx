@@ -37,6 +37,7 @@ import type { QuickNotesSubTab, QuickShoppingDraft } from '../lib/quickLink';
 import {
   DEFAULT_JP_CARDS,
   isSafeExternalUrl,
+  normalizeExternalUrl,
   type NoteItem,
   type NoteType,
   type ShoppingItem,
@@ -82,6 +83,7 @@ function NoteFormModal({
   const [jpText, setJpText] = useState(initial?.jpText ?? '');
   const [code, setCode] = useState(initial?.code ?? '');
   const [linkUrl, setLinkUrl] = useState(initial?.linkUrl ?? '');
+  const [urlError, setUrlError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   const labels: Record<NoteType, { heading: string; titlePh: string; contentPh: string }> = {
@@ -116,8 +118,16 @@ function NoteFormModal({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim()) return;
+    if (saving || !title.trim()) return;
     if (type === 'jp_card' && !jpText.trim()) return;
+
+    const normalizedLink = normalizeExternalUrl(linkUrl);
+    if (normalizedLink.error) {
+      setUrlError(normalizedLink.error);
+      return;
+    }
+    setUrlError(null);
+
     setSaving(true);
     try {
       await onSave({
@@ -126,10 +136,12 @@ function NoteFormModal({
         content: content.trim(),
         jpText: jpText.trim() || undefined,
         code: code.trim() || undefined,
-        linkUrl: linkUrl.trim() || undefined,
+        linkUrl: normalizedLink.url,
         presetId: initial?.presetId,
       });
       onClose();
+    } catch {
+      // Keep modal open on Firestore save failure
     } finally {
       setSaving(false);
     }
@@ -145,7 +157,7 @@ function NoteFormModal({
       />
       <form
         onSubmit={handleSubmit}
-        className="relative w-full max-w-lg bg-white rounded-t-[28px] sm:rounded-3xl p-5 pb-sheet-safe sm:pb-6 max-h-[90dvh] overflow-y-auto shadow-sheet animate-sheet-up"
+        className="relative w-full max-w-lg bg-white rounded-t-[28px] sm:rounded-3xl p-5 pb-sheet-safe sm:pb-6 max-h-[90dvh] overflow-y-auto overscroll-contain shadow-sheet animate-sheet-up"
       >
         <div className="flex items-center justify-between mb-4">
           <h3 className="text-lg font-bold text-rock-dark">{meta.heading}</h3>
@@ -211,15 +223,24 @@ function NoteFormModal({
           {(type === 'voucher' || type === 'hotel' || type === 'flight') && (
             <div>
               <label className="block text-xs font-medium text-sand-ink mb-1">
-                外部連結 URL（選填，需以 https:// 開頭）
+                外部連結 URL（選填，可自動補上 https://）
               </label>
               <input
-                type="url"
+                type="text"
+                inputMode="url"
+                autoCapitalize="none"
+                autoCorrect="off"
                 value={linkUrl}
-                onChange={(e) => setLinkUrl(e.target.value)}
-                placeholder="https://..."
+                onChange={(e) => {
+                  setLinkUrl(e.target.value);
+                  if (urlError) setUrlError(null);
+                }}
+                placeholder="https://... 或直接貼網址"
                 className="w-full px-3.5 py-2.5 rounded-xl bg-canvas border border-sea-foam/70 text-base sm:text-xs text-rock-dark outline-none focus:border-net-blue"
               />
+              {urlError && (
+                <p className="text-[11px] text-terracotta-ink mt-1 font-medium">{urlError}</p>
+              )}
             </div>
           )}
 
@@ -337,7 +358,7 @@ function ShoppingFormModal({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!itemName.trim() || compressing) return;
+    if (saving || !itemName.trim() || compressing) return;
     if (isOverBudget) {
       setPhotoError('已達 50 MB 安全空間上限，請先移除照片或清理舊照片後再儲存。');
       return;
@@ -356,6 +377,8 @@ function ShoppingFormModal({
         imageSizeBytes: imageDataUrl ? imageSizeBytes : undefined,
       });
       onClose();
+    } catch {
+      // Keep modal open on Firestore save failure
     } finally {
       setSaving(false);
     }
@@ -371,7 +394,7 @@ function ShoppingFormModal({
       />
       <form
         onSubmit={handleSubmit}
-        className="relative w-full max-w-lg bg-white rounded-t-[28px] sm:rounded-3xl p-5 pb-sheet-safe sm:pb-6 max-h-[90dvh] overflow-y-auto shadow-sheet animate-sheet-up"
+        className="relative w-full max-w-lg bg-white rounded-t-[28px] sm:rounded-3xl p-5 pb-sheet-safe sm:pb-6 max-h-[90dvh] overflow-y-auto overscroll-contain shadow-sheet animate-sheet-up"
       >
         <div className="flex items-center justify-between mb-4">
           <h3 className="text-lg font-bold text-rock-dark flex items-center gap-2">
@@ -436,7 +459,8 @@ function ShoppingFormModal({
               </label>
               <input
                 type="number"
-                inputMode="numeric"
+                inputMode="decimal"
+                step="any"
                 min="0"
                 value={priceStr}
                 onChange={(e) => setPriceStr(e.target.value)}
@@ -449,6 +473,7 @@ function ShoppingFormModal({
               <input
                 type="number"
                 inputMode="numeric"
+                step="any"
                 min="1"
                 value={qtyStr}
                 onChange={(e) => setQtyStr(e.target.value)}
@@ -1730,7 +1755,7 @@ export function NotesTab({
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-[60] bg-rock-dark text-white flex flex-col justify-between px-6 pt-safe-6 pb-sheet-safe animate-fade-in"
+          className="fixed inset-0 z-[70] bg-rock-dark text-white flex flex-col justify-between px-6 pt-safe-6 pb-sheet-safe animate-fade-in"
         >
           <div className="flex items-center justify-between shrink-0">
             <span className="text-xs font-medium tracking-wider uppercase text-sea-foam">
@@ -1746,18 +1771,20 @@ export function NotesTab({
             </button>
           </div>
 
-          <div className="flex-1 overflow-y-auto flex flex-col items-center justify-center text-center px-2 py-8">
-            <p
-              lang="ja"
-              className="text-3xl sm:text-5xl font-bold font-jp leading-snug tracking-wide break-words max-w-2xl"
-            >
-              {bigCard.jpText}
-            </p>
-            {bigCard.subtitle && (
-              <p className="mt-6 text-base sm:text-lg text-sea-foam/90 max-w-lg leading-relaxed">
-                {bigCard.subtitle}
+          <div className="flex-1 overflow-y-auto overscroll-contain flex flex-col px-2 py-8">
+            <div className="my-auto w-full flex flex-col items-center text-center">
+              <p
+                lang="ja"
+                className="text-3xl sm:text-5xl font-bold font-jp leading-snug tracking-wide break-words max-w-2xl"
+              >
+                {bigCard.jpText}
               </p>
-            )}
+              {bigCard.subtitle && (
+                <p className="mt-6 text-base sm:text-lg text-sea-foam/90 max-w-lg leading-relaxed">
+                  {bigCard.subtitle}
+                </p>
+              )}
+            </div>
           </div>
 
           <button
@@ -1794,8 +1821,9 @@ export function NotesTab({
                 });
                 showToast({ message: '已儲存至旅途記事', tone: 'success' });
               }
-            } catch {
+            } catch (err) {
               showToast({ message: '儲存失敗，請稍後再試', tone: 'error' });
+              throw err;
             }
           }}
         />
@@ -1807,7 +1835,7 @@ export function NotesTab({
           role="dialog"
           aria-modal="true"
           aria-label="放大商品照片給店員看"
-          className="fixed inset-0 z-[70] bg-rock-dark text-white flex flex-col justify-between p-6 pb-sheet-safe animate-fade-in"
+          className="fixed inset-0 z-[70] bg-rock-dark text-white flex flex-col justify-between px-6 pt-safe-6 pb-sheet-safe animate-fade-in"
         >
           <div className="flex items-center justify-between gap-2 shrink-0">
             <span className="text-xs font-semibold tracking-wider text-sea-foam uppercase">
@@ -1889,8 +1917,9 @@ export function NotesTab({
                 });
                 showToast({ message: `已加入「${data.itemName}」`, tone: 'success' });
               }
-            } catch {
+            } catch (err) {
               showToast({ message: '儲存失敗，請稍後再試', tone: 'error' });
+              throw err;
             }
           }}
         />

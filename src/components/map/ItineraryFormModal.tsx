@@ -1,6 +1,11 @@
 import { Calendar, Check, CheckCircle2, Globe, Search, Train, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { getCategoryMeta, type ItineraryItem, type Place } from '../../types';
+import {
+  getCategoryMeta,
+  normalizeExternalUrl,
+  type ItineraryItem,
+  type Place,
+} from '../../types';
 
 interface ItineraryFormModalProps {
   planName?: string;
@@ -46,6 +51,7 @@ export function ItineraryFormModal({
   const [time, setTime] = useState<string>(initialItem?.time ?? '');
   const [transportNote, setTransportNote] = useState<string>(initialItem?.transportNote ?? '');
   const [bookingUrl, setBookingUrl] = useState<string>(initialItem?.bookingUrl ?? '');
+  const [urlError, setUrlError] = useState<string | null>(null);
   const [isBooked, setIsBooked] = useState<boolean>(Boolean(initialItem?.isBooked));
   const [saving, setSaving] = useState(false);
 
@@ -57,8 +63,16 @@ export function ItineraryFormModal({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving) return;
     if (mode === 'place' && !placeId) return;
     if (mode === 'custom' && !customTitle.trim()) return;
+
+    const normalizedBooking = normalizeExternalUrl(bookingUrl);
+    if (normalizedBooking.error) {
+      setUrlError(normalizedBooking.error);
+      return;
+    }
+    setUrlError(null);
 
     setSaving(true);
     try {
@@ -68,10 +82,12 @@ export function ItineraryFormModal({
         placeId: mode === 'place' ? placeId : undefined,
         customTitle: mode === 'custom' ? customTitle.trim() : undefined,
         transportNote: transportNote.trim() || undefined,
-        bookingUrl: bookingUrl.trim() || undefined,
+        bookingUrl: normalizedBooking.url,
         isBooked,
       });
       onClose();
+    } catch {
+      // Keep modal open on Firestore save failure
     } finally {
       setSaving(false);
     }
@@ -87,7 +103,7 @@ export function ItineraryFormModal({
       />
       <form
         onSubmit={handleSubmit}
-        className="relative w-full max-w-lg bg-white rounded-t-[28px] sm:rounded-3xl p-5 pb-sheet-safe sm:pb-6 max-h-[90dvh] overflow-y-auto shadow-sheet animate-sheet-up"
+        className="relative w-full max-w-lg bg-white rounded-t-[28px] sm:rounded-3xl p-5 pb-sheet-safe sm:pb-6 max-h-[90dvh] overflow-y-auto overscroll-contain shadow-sheet animate-sheet-up"
       >
         <div className="flex items-center justify-between mb-4">
           <div className="min-w-0">
@@ -174,8 +190,15 @@ export function ItineraryFormModal({
                     <Search className="w-3.5 h-3.5 text-sand-ink shrink-0" />
                     <input
                       type="text"
+                      enterKeyHint="search"
                       value={placeSearch}
                       onChange={(e) => setPlaceSearch(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          e.currentTarget.blur();
+                        }
+                      }}
                       placeholder="輸入關鍵字或區域快速找地點..."
                       className="w-full bg-transparent text-base sm:text-xs text-rock-dark outline-none placeholder:text-sand-ink/80"
                     />
@@ -256,15 +279,24 @@ export function ItineraryFormModal({
           <div>
             <label className="block text-xs font-medium text-sand-ink mb-1 flex items-center gap-1">
               <Globe className="w-3.5 h-3.5 text-sea-ink" />
-              訂位／相關連結（選填，留空會沿用地點連結）
+              訂位／相關連結（選填，留空沿用地點連結，可自動補 https://）
             </label>
             <input
-              type="url"
+              type="text"
+              inputMode="url"
+              autoCapitalize="none"
+              autoCorrect="off"
               value={bookingUrl}
-              onChange={(e) => setBookingUrl(e.target.value)}
+              onChange={(e) => {
+                setBookingUrl(e.target.value);
+                if (urlError) setUrlError(null);
+              }}
               placeholder="https://...（訂位頁、官網或票券連結）"
               className="w-full px-3.5 py-2.5 rounded-xl bg-canvas border border-sea-foam/70 text-base sm:text-xs text-rock-dark outline-none focus:border-net-blue"
             />
+            {urlError && (
+              <p className="text-[11px] text-terracotta-ink mt-1 font-medium">{urlError}</p>
+            )}
           </div>
 
           <button
