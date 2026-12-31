@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { AuthGate } from './components/AuthGate';
 import { BottomNav } from './components/BottomNav';
 import { ChecklistTab } from './components/ChecklistTab';
@@ -13,19 +13,30 @@ import { PwaUpdateProvider } from './contexts/PwaUpdateContext';
 import { UiProvider } from './contexts/UiContext';
 import {
   captureQuickLinkFromLocation,
-  consumePendingQuickLink,
+  clearPendingQuickLink,
+  peekPendingQuickLink,
   type QuickNotesSubTab,
   type QuickShoppingDraft,
 } from './lib/quickLink';
 import type { ActiveTab } from './types';
 
 function MainShell() {
-  const [activeTab, setActiveTab] = useState<ActiveTab>('map');
-  const [visitedTabs, setVisitedTabs] = useState<Set<ActiveTab>>(() => new Set(['map']));
-  const [pendingNotesSubTab, setPendingNotesSubTab] = useState<QuickNotesSubTab | null>(null);
-  const [pendingShoppingDraft, setPendingShoppingDraft] = useState<QuickShoppingDraft | null>(null);
+  const initialAction = peekPendingQuickLink();
 
-  const handleSelectTab = (tab: ActiveTab) => {
+  const [activeTab, setActiveTab] = useState<ActiveTab>(initialAction?.tab ?? 'map');
+  const [visitedTabs, setVisitedTabs] = useState<Set<ActiveTab>>(() => {
+    const initial = new Set<ActiveTab>(['map']);
+    if (initialAction?.tab) initial.add(initialAction.tab);
+    return initial;
+  });
+  const [pendingNotesSubTab, setPendingNotesSubTab] = useState<QuickNotesSubTab | null>(
+    initialAction?.notesSubTab ?? null
+  );
+  const [pendingShoppingDraft, setPendingShoppingDraft] = useState<QuickShoppingDraft | null>(
+    initialAction?.shoppingDraft ?? null
+  );
+
+  const handleSelectTab = useCallback((tab: ActiveTab) => {
     setActiveTab(tab);
     setVisitedTabs((prev) => {
       if (prev.has(tab)) return prev;
@@ -33,10 +44,10 @@ function MainShell() {
       next.add(tab);
       return next;
     });
-  };
+  }, []);
 
-  useEffect(() => {
-    const action = consumePendingQuickLink();
+  const applyIncomingQuickLink = useCallback(() => {
+    const action = peekPendingQuickLink();
     if (!action) return;
 
     if (action.tab) {
@@ -54,6 +65,33 @@ function MainShell() {
     if (action.shoppingDraft) {
       setPendingShoppingDraft(action.shoppingDraft);
     }
+    // Clear storage if the quick link only switches top-level tabs without handing off to NotesTab
+    if (!action.notesSubTab && !action.shoppingDraft) {
+      clearPendingQuickLink();
+    }
+  }, []);
+
+  useEffect(() => {
+    applyIncomingQuickLink();
+    const onUrlOrFocus = () => {
+      if (captureQuickLinkFromLocation()) {
+        applyIncomingQuickLink();
+      }
+    };
+    window.addEventListener('popstate', onUrlOrFocus);
+    window.addEventListener('hashchange', onUrlOrFocus);
+    window.addEventListener('focus', onUrlOrFocus);
+    return () => {
+      window.removeEventListener('popstate', onUrlOrFocus);
+      window.removeEventListener('hashchange', onUrlOrFocus);
+      window.removeEventListener('focus', onUrlOrFocus);
+    };
+  }, [applyIncomingQuickLink]);
+
+  const handleConsumeNotesQuickAction = useCallback(() => {
+    clearPendingQuickLink();
+    setPendingNotesSubTab(null);
+    setPendingShoppingDraft(null);
   }, []);
 
   return (
@@ -82,10 +120,7 @@ function MainShell() {
           <NotesTab
             pendingSubTab={pendingNotesSubTab}
             pendingShoppingDraft={pendingShoppingDraft}
-            onConsumeQuickAction={() => {
-              setPendingNotesSubTab(null);
-              setPendingShoppingDraft(null);
-            }}
+            onConsumeQuickAction={handleConsumeNotesQuickAction}
           />
         </div>
       )}

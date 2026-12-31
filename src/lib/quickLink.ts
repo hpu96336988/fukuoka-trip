@@ -16,7 +16,13 @@ export interface QuickLinkAction {
   shoppingDraft?: QuickShoppingDraft;
 }
 
-const STORAGE_KEY = 'fukuoka_trip_pending_quick_link';
+interface StoredQuickLink {
+  action: QuickLinkAction;
+  savedAt: number;
+}
+
+const STORAGE_KEY = 'fukuoka_trip_pending_quick_link_v2';
+const TTL_MS = 15 * 60 * 1000; // 15 minutes
 
 const QUICK_PARAM_KEYS = [
   'tab',
@@ -37,10 +43,9 @@ const QUICK_PARAM_KEYS = [
 const VALID_TABS: readonly ActiveTab[] = ['map', 'checklist', 'expenses', 'notes'];
 const VALID_SUBS: readonly QuickNotesSubTab[] = ['info', 'shopping', 'general'];
 
-export function parseQuickLinkSearch(search: string): QuickLinkAction | null {
-  if (!search || search === '?') return null;
-  const params = new URLSearchParams(search);
+let memoryPending: QuickLinkAction | null = null;
 
+function parseParams(params: URLSearchParams): QuickLinkAction | null {
   const rawTab = params.get('tab')?.trim().toLowerCase();
   const tab = VALID_TABS.find((t) => t === rawTab);
 
@@ -81,6 +86,21 @@ export function parseQuickLinkSearch(search: string): QuickLinkAction | null {
   };
 }
 
+export function parseQuickLinkFromUrl(search: string, hash = ''): QuickLinkAction | null {
+  if (search && search !== '?') {
+    const fromSearch = parseParams(new URLSearchParams(search));
+    if (fromSearch) return fromSearch;
+  }
+  if (hash && hash.length > 1) {
+    const cleanedHash = hash.replace(/^#\/?\??/, '');
+    if (cleanedHash.includes('=')) {
+      const fromHash = parseParams(new URLSearchParams(cleanedHash));
+      if (fromHash) return fromHash;
+    }
+  }
+  return null;
+}
+
 function stripQuickParamsFromUrl(): void {
   if (typeof window === 'undefined') return;
   try {
@@ -92,6 +112,10 @@ function stripQuickParamsFromUrl(): void {
         mutated = true;
       }
     }
+    if (url.hash && QUICK_PARAM_KEYS.some((k) => url.hash.includes(`${k}=`))) {
+      url.hash = '';
+      mutated = true;
+    }
     if (mutated) {
       const nextUrl = `${url.pathname}${url.search}${url.hash}`;
       window.history.replaceState(window.history.state, '', nextUrl);
@@ -101,48 +125,84 @@ function stripQuickParamsFromUrl(): void {
   }
 }
 
-/**
- * Captures quick-link query parameters into sessionStorage right at boot so they survive
- * Google OAuth sign-in redirects, then strips them from the address bar cleanly.
- */
-export function captureQuickLinkFromLocation(): QuickLinkAction | null {
+function readStoredQuickLink(): QuickLinkAction | null {
   if (typeof window === 'undefined') return null;
-  const parsed = parseQuickLinkSearch(window.location.search);
-  if (!parsed) return null;
-
   try {
-    window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(parsed));
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as StoredQuickLink;
+    if (!parsed?.action || typeof parsed.savedAt !== 'number') {
+      window.localStorage.removeItem(STORAGE_KEY);
+      return null;
+    }
+    if (Date.now() - parsed.savedAt > TTL_MS) {
+      window.localStorage.removeItem(STORAGE_KEY);
+      return null;
+    }
+    return parsed.action;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredQuickLink(action: QuickLinkAction): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const payload: StoredQuickLink = { action, savedAt: Date.now() };
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
   } catch {
     // Ignore storage quota / privacy mode errors
   }
+}
+
+function clearStoredQuickLink(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(STORAGE_KEY);
+  } catch {
+    // Ignore
+  }
+}
+
+/**
+ * Captures quick-link query/hash parameters into memory + localStorage (15 min TTL) so they survive
+ * Google OAuth redirects, PWA update reloads, and React StrictMode double-renders.
+ */
+export function captureQuickLinkFromLocation(): QuickLinkAction | null {
+  if (typeof window === 'undefined') return null;
+  const parsed = parseQuickLinkFromUrl(window.location.search, window.location.hash);
+  if (!parsed) return null;
+
+  memoryPending = parsed;
+  writeStoredQuickLink(parsed);
   stripQuickParamsFromUrl();
   return parsed;
 }
 
 /**
- * Consumes any pending quick-link action once the user is signed in and MainShell mounts.
+ * Peeks the currently pending quick-link action without clearing it (safe in React render / initializers).
  */
-export function consumePendingQuickLink(): QuickLinkAction | null {
-  if (typeof window === 'undefined') return null;
-
-  // Fallback: if URL still has quick params (e.g. direct navigation while signed in), capture now
-  const fromUrl = parseQuickLinkSearch(window.location.search);
-  if (fromUrl) {
-    stripQuickParamsFromUrl();
-    try {
-      window.sessionStorage.removeItem(STORAGE_KEY);
-    } catch {
-      // Ignore
-    }
-    return fromUrl;
+export function peekPendingQuickLink(): QuickLinkAction | null {
+  const fresh = captureQuickLinkFromLocation();
+  if (fresh) return fresh;
+  if (memoryPending) return memoryPending;
+  const stored = readStoredQuickLink();
+  if (stored) {
+    memoryPending = stored;
+    return stored;
   }
+  return null;
+}
 
-  try {
-    const raw = window.sessionStorage.getItem(STORAGE_KEY);
-    if (!raw) return null;
-    window.sessionStorage.removeItem(STORAGE_KEY);
-    return JSON.parse(raw) as QuickLinkAction;
-  } catch {
-    return null;
-  }
+/**
+ * Clears any pending quick-link action after the UI has actually applied it.
+ */
+export function clearPendingQuickLink(): void {
+  memoryPending = null;
+  clearStoredQuickLink();
+}
+
+// Capture synchronously at module load before AuthGate / Firebase redirects can run
+if (typeof window !== 'undefined') {
+  captureQuickLinkFromLocation();
 }

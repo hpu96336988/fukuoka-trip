@@ -445,7 +445,9 @@ export function NotesTab({
     return b.createdAt - a.createdAt;
   });
 
-  const [subTab, setSubTab] = useState<NotesSubTab>('info');
+  const [subTab, setSubTab] = useState<NotesSubTab>(
+    () => (pendingShoppingDraft ? 'shopping' : pendingSubTab ?? 'info')
+  );
   const [bigCard, setBigCard] = useState<BigCardState | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [noteModal, setNoteModal] = useState<{
@@ -459,7 +461,11 @@ export function NotesTab({
     open: boolean;
     initial?: ShoppingItem | null;
     draft?: QuickShoppingDraft | null;
-  }>({ open: false });
+  }>(() =>
+    pendingShoppingDraft
+      ? { open: true, initial: null, draft: pendingShoppingDraft }
+      : { open: false }
+  );
 
   useEffect(() => {
     if (!pendingSubTab && !pendingShoppingDraft) return;
@@ -1535,6 +1541,12 @@ export function NotesTab({
       {/* Shopping Add/Edit Modal */}
       {shoppingModal.open && (
         <ShoppingFormModal
+          key={
+            shoppingModal.initial?.id ??
+            (shoppingModal.draft
+              ? `draft-${shoppingModal.draft.itemName}-${shoppingModal.draft.estimatedJpy ?? ''}`
+              : 'new')
+          }
           initial={shoppingModal.initial}
           draft={shoppingModal.draft}
           onClose={() => setShoppingModal({ open: false })}

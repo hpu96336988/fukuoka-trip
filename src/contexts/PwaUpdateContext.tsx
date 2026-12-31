@@ -57,6 +57,9 @@ export function PwaUpdateProvider({ children }: { children: ReactNode }) {
     onRegisteredSW(_swUrl, registration) {
       if (registration) {
         registrationRef.current = registration;
+        if (navigator.onLine) {
+          void registration.update().catch(() => {});
+        }
       }
     },
     onNeedRefresh() {
@@ -146,10 +149,21 @@ export function PwaUpdateProvider({ children }: { children: ReactNode }) {
 
   const applyUpdate = useCallback(async () => {
     setUpdating(true);
+    let reloaded = false;
+    const triggerReload = () => {
+      if (reloaded) return;
+      reloaded = true;
+      window.location.reload();
+    };
+    const fallbackTimer = window.setTimeout(triggerReload, 1800);
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.addEventListener('controllerchange', triggerReload, { once: true });
+    }
     try {
       await updateServiceWorker(true);
     } catch {
-      window.location.reload();
+      window.clearTimeout(fallbackTimer);
+      triggerReload();
     }
   }, [updateServiceWorker]);
 
