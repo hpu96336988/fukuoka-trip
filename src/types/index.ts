@@ -91,6 +91,8 @@ export interface ShoppingItem {
   estimatedJpy: number;
   quantity: number;
   forWhom?: string;
+  imageDataUrl?: string;
+  imageSizeBytes?: number;
   isBought: boolean;
   createdBy: string;
   createdAt: number;

@@ -3,6 +3,7 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Database,
   ExternalLink,
   GitMerge,
   Lock,
@@ -27,8 +28,10 @@ import { useAuth } from '../contexts/AuthContext';
 import { useCurrency } from '../contexts/CurrencyContext';
 import { usePwaUpdate } from '../contexts/PwaUpdateContext';
 import { useUi } from '../contexts/UiContext';
+import { useFirestoreCollection } from '../hooks/useFirestoreCollection';
 import { db } from '../lib/firebase';
-import type { ExpenseItem, TripMember } from '../types';
+import { computeShoppingPhotoUsage, formatStorageBytes } from '../lib/imageCompress';
+import type { ExpenseItem, ShoppingItem, TripMember } from '../types';
 
 function buildAdminLinks(): { label: string; desc: string; url: string }[] {
   const projectId = (import.meta.env.VITE_FIREBASE_PROJECT_ID as string | undefined)?.trim();
@@ -81,6 +84,100 @@ function buildAdminLinks(): { label: string; desc: string; url: string }[] {
 }
 
 const ADMIN_LINKS = buildAdminLinks();
+
+function PhotoStorageMonitorCard() {
+  const { confirm, showToast } = useUi();
+  const { items: shopping, batchUpdateItems } = useFirestoreCollection<ShoppingItem>('shopping');
+  const [cleaning, setCleaning] = useState(false);
+
+  const usage = useMemo(() => computeShoppingPhotoUsage(shopping), [shopping]);
+
+  const handleCleanBought = async () => {
+    const targets = shopping.filter((s) => s.isBought && s.imageDataUrl);
+    if (targets.length === 0) return;
+
+    const ok = await confirm({
+      title: `清理 ${targets.length} 張已購買商品照片？`,
+      description: `將移除已勾選購買項目的參考圖片（釋放約 ${formatStorageBytes(usage.boughtBytes)}），商品文字與金額紀錄會保留。`,
+      confirmLabel: '清理釋放空間',
+    });
+    if (!ok) return;
+
+    setCleaning(true);
+    try {
+      await batchUpdateItems(
+        targets.map((t) => ({
+          id: t.id,
+          data: { imageDataUrl: undefined, imageSizeBytes: undefined },
+        }))
+      );
+      showToast({
+        message: `已清理 ${targets.length} 張照片，釋放 ${formatStorageBytes(usage.boughtBytes)}`,
+        tone: 'success',
+      });
+    } catch {
+      showToast({ message: '清理照片失敗，請稍後再試', tone: 'error' });
+    } finally {
+      setCleaning(false);
+    }
+  };
+
+  return (
+    <section className="bg-canvas rounded-2xl p-4 border border-sea-foam/60 space-y-2.5">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <Database className="w-4 h-4 text-net-blue shrink-0" />
+          <div className="min-w-0">
+            <p className="text-xs font-bold text-rock-dark">商品照片容量控管</p>
+            <p className="text-[11px] text-sand-ink tabular-nums">
+              已存 {usage.photoCount} 張 · {formatStorageBytes(usage.totalBytes)} / 50 MB 安全上限
+            </p>
+          </div>
+        </div>
+        <span
+          className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold tabular-nums ${
+            usage.status === 'full' || usage.status === 'danger'
+              ? 'bg-terracotta/20 text-terracotta-ink'
+              : usage.status === 'warn'
+                ? 'bg-amber-200/70 text-amber-900'
+                : 'bg-white border border-sea-foam text-net-blue'
+          }`}
+        >
+          免費 1 GB 的 {usage.freeTierPct}%
+        </span>
+      </div>
+
+      <div className="h-2 w-full rounded-full bg-white border border-sea-foam/60 overflow-hidden">
+        <div
+          className={`h-full rounded-full transition-all duration-300 ${
+            usage.status === 'full' || usage.status === 'danger'
+              ? 'bg-terracotta'
+              : usage.status === 'warn'
+                ? 'bg-amber-500'
+                : 'bg-sea-blue'
+          }`}
+          style={{ width: `${usage.photoCount > 0 ? Math.max(usage.budgetPct, 2) : 0}%` }}
+        />
+      </div>
+
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-[10px] text-sand-ink leading-relaxed">
+          單張自動壓縮至 95 KB 內，達 50 MB（免費額度 5%）自動鎖定上傳，絕不意外爆表。
+        </p>
+        {usage.boughtPhotoCount > 0 && (
+          <button
+            type="button"
+            disabled={cleaning}
+            onClick={() => void handleCleanBought()}
+            className="shrink-0 px-2.5 py-1.5 rounded-xl bg-white border border-sea-foam/80 text-[11px] font-semibold text-net-blue hover:bg-sea-foam/40 transition disabled:opacity-50"
+          >
+            {cleaning ? '清理中...' : `清已買 (${usage.boughtPhotoCount})`}
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}
 
 export function SettingsModal() {
   const {
@@ -617,7 +714,10 @@ export function SettingsModal() {
             </div>
           </section>
 
-          {/* 4. App Version & In-App Update */}
+          {/* 4. Shopping Photo Storage Quota Monitor */}
+          <PhotoStorageMonitorCard />
+
+          {/* 5. App Version & In-App Update */}
           <section className="bg-canvas rounded-2xl p-4 border border-sea-foam/60 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">

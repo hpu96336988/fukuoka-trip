@@ -1,9 +1,13 @@
 import {
+  AlertTriangle,
   Building2,
+  Camera,
   Check,
   Copy,
+  Database,
   ExternalLink,
   FileText,
+  Image as ImageIcon,
   Maximize2,
   MessageSquareText,
   Pencil,
@@ -16,11 +20,19 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { useCurrency } from '../contexts/CurrencyContext';
 import { useUi } from '../contexts/UiContext';
 import { useFirestoreCollection } from '../hooks/useFirestoreCollection';
+import {
+  SHOPPING_PHOTO_BUDGET_BYTES,
+  SHOPPING_PHOTO_MAX_BYTES,
+  compressShoppingImage,
+  computeShoppingPhotoUsage,
+  estimateDataUrlBytes,
+  formatStorageBytes,
+} from '../lib/imageCompress';
 import type { QuickNotesSubTab, QuickShoppingDraft } from '../lib/quickLink';
 import {
   DEFAULT_JP_CARDS,
@@ -249,6 +261,7 @@ function NoteFormModal({
 interface ShoppingFormModalProps {
   initial?: ShoppingItem | null;
   draft?: QuickShoppingDraft | null;
+  otherPhotosBytes: number;
   onClose: () => void;
   onSave: (data: {
     itemName: string;
@@ -256,10 +269,18 @@ interface ShoppingFormModalProps {
     estimatedJpy: number;
     quantity: number;
     forWhom?: string;
+    imageDataUrl?: string;
+    imageSizeBytes?: number;
   }) => Promise<void>;
 }
 
-function ShoppingFormModal({ initial, draft, onClose, onSave }: ShoppingFormModalProps) {
+function ShoppingFormModal({
+  initial,
+  draft,
+  otherPhotosBytes,
+  onClose,
+  onSave,
+}: ShoppingFormModalProps) {
   const [itemName, setItemName] = useState(initial?.itemName ?? draft?.itemName ?? '');
   const [storeName, setStoreName] = useState(initial?.storeName ?? draft?.storeName ?? '');
   const [priceStr, setPriceStr] = useState(
@@ -273,11 +294,54 @@ function ShoppingFormModal({ initial, draft, onClose, onSave }: ShoppingFormModa
     initial ? String(initial.quantity) : String(draft?.quantity ?? 1)
   );
   const [forWhom, setForWhom] = useState(initial?.forWhom ?? draft?.forWhom ?? '自用');
+  const [imageDataUrl, setImageDataUrl] = useState<string | undefined>(initial?.imageDataUrl);
+  const [imageSizeBytes, setImageSizeBytes] = useState<number | undefined>(
+    initial?.imageSizeBytes ??
+      (initial?.imageDataUrl ? estimateDataUrlBytes(initial.imageDataUrl) : undefined)
+  );
+  const [compressing, setCompressing] = useState(false);
+  const [photoError, setPhotoError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const projectedBytes = otherPhotosBytes + (imageSizeBytes ?? 0);
+  const isOverBudget = projectedBytes > SHOPPING_PHOTO_BUDGET_BYTES;
+
+  const handlePhotoSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    // Reset input so selecting the same file again still triggers onChange
+    e.target.value = '';
+    if (!file) return;
+
+    setPhotoError(null);
+    if (otherPhotosBytes + SHOPPING_PHOTO_MAX_BYTES > SHOPPING_PHOTO_BUDGET_BYTES) {
+      setPhotoError('已達 App 50 MB 安全空間上限，請先刪除舊照片或清理「已購買」商品照片！');
+      return;
+    }
+
+    setCompressing(true);
+    try {
+      const result = await compressShoppingImage(file);
+      if (otherPhotosBytes + result.byteSize > SHOPPING_PHOTO_BUDGET_BYTES) {
+        setPhotoError('加入這張照片會超過 50 MB 安全上限，請先清理舊照片。');
+        return;
+      }
+      setImageDataUrl(result.dataUrl);
+      setImageSizeBytes(result.byteSize);
+    } catch (err) {
+      setPhotoError(err instanceof Error ? err.message : '圖片壓縮失敗，請重新選擇。');
+    } finally {
+      setCompressing(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!itemName.trim()) return;
+    if (!itemName.trim() || compressing) return;
+    if (isOverBudget) {
+      setPhotoError('已達 50 MB 安全空間上限，請先移除照片或清理舊照片後再儲存。');
+      return;
+    }
     const estimatedJpy = Math.max(0, Math.round(parseFloat(priceStr) || 0));
     const quantity = Math.max(1, Math.round(parseFloat(qtyStr) || 1));
     setSaving(true);
@@ -288,6 +352,8 @@ function ShoppingFormModal({ initial, draft, onClose, onSave }: ShoppingFormModa
         estimatedJpy,
         quantity,
         forWhom: forWhom.trim() || '自用',
+        imageDataUrl,
+        imageSizeBytes: imageDataUrl ? imageSizeBytes : undefined,
       });
       onClose();
     } finally {
@@ -390,6 +456,84 @@ function ShoppingFormModal({ initial, draft, onClose, onSave }: ShoppingFormModa
               />
             </div>
           </div>
+
+          {/* Product Reference Photo Upload (auto-compressed <= 95 KB into Firestore) */}
+          <div className="bg-canvas rounded-2xl p-3 border border-sea-foam/70 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-xs font-semibold text-rock-dark flex items-center gap-1.5">
+                <Camera className="w-3.5 h-3.5 text-net-blue" />
+                商品參考圖（選填，現場找貨／問店員超好用）
+              </label>
+              <span className="text-[10px] text-sand-ink tabular-nums shrink-0">
+                已用 {formatStorageBytes(projectedBytes)} / 50 MB
+              </span>
+            </div>
+
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              onChange={(e) => void handlePhotoSelect(e)}
+              className="hidden"
+            />
+
+            {imageDataUrl ? (
+              <div className="flex items-center gap-3 bg-white rounded-xl p-2 border border-sea-foam/70">
+                <img
+                  src={imageDataUrl}
+                  alt={itemName || '商品參考圖'}
+                  className="w-16 h-16 rounded-xl object-cover border border-sea-foam/70 shrink-0"
+                />
+                <div className="flex-1 min-w-0 space-y-1">
+                  <p className="text-xs font-semibold text-net-blue tabular-nums">
+                    已自動壓縮為 {formatStorageBytes(imageSizeBytes ?? estimateDataUrlBytes(imageDataUrl))}
+                  </p>
+                  <p className="text-[10px] text-sand-ink">
+                    白名單私密儲存・離線可看・點縮圖可放大給店員看
+                  </p>
+                  <div className="flex items-center gap-1.5 pt-0.5">
+                    <button
+                      type="button"
+                      disabled={compressing}
+                      onClick={() => fileInputRef.current?.click()}
+                      className="px-2.5 py-1 rounded-lg bg-sea-foam/75 text-net-blue text-[11px] font-semibold hover:bg-sea-foam transition"
+                    >
+                      更換照片
+                    </button>
+                    <button
+                      type="button"
+                      disabled={compressing}
+                      onClick={() => {
+                        setImageDataUrl(undefined);
+                        setImageSizeBytes(undefined);
+                        setPhotoError(null);
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-terracotta/12 text-terracotta-ink text-[11px] font-semibold hover:bg-terracotta/20 transition"
+                    >
+                      移除照片
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={compressing}
+                onClick={() => fileInputRef.current?.click()}
+                className="w-full py-3 px-3 rounded-xl border border-dashed border-sea-blue/70 bg-white/80 hover:bg-sea-foam/30 text-xs font-semibold text-net-blue flex items-center justify-center gap-1.5 transition disabled:opacity-60"
+              >
+                <ImageIcon className="w-4 h-4" />
+                {compressing ? '圖片壓縮最佳化中...' : '從相簿選擇或拍攝商品照片（自動壓至 <95 KB）'}
+              </button>
+            )}
+
+            {photoError && (
+              <p className="text-[11px] text-terracotta-ink font-medium flex items-start gap-1">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                <span>{photoError}</span>
+              </p>
+            )}
+          </div>
         </div>
 
         <div className="flex gap-2.5 mt-5">
@@ -402,7 +546,7 @@ function ShoppingFormModal({ initial, draft, onClose, onSave }: ShoppingFormModa
           </button>
           <button
             type="submit"
-            disabled={saving}
+            disabled={saving || compressing || isOverBudget}
             className="flex-[2] py-3 rounded-2xl bg-net-blue text-white text-sm font-semibold shadow-float disabled:opacity-60"
           >
             {saving ? '儲存中...' : initial ? '更新項目' : '加入清單'}
@@ -439,6 +583,7 @@ export function NotesTab({
     items: shopping,
     addItem: addShopping,
     updateItem: updateShopping,
+    batchUpdateItems: batchUpdateShopping,
     deleteItem: deleteShopping,
   } = useFirestoreCollection<ShoppingItem>('shopping', (a, b) => {
     if (a.isBought !== b.isBought) return a.isBought ? 1 : -1;
@@ -449,6 +594,8 @@ export function NotesTab({
     () => (pendingShoppingDraft ? 'shopping' : pendingSubTab ?? 'info')
   );
   const [bigCard, setBigCard] = useState<BigCardState | null>(null);
+  const [photoViewerItem, setPhotoViewerItem] = useState<ShoppingItem | null>(null);
+  const [cleaningPhotos, setCleaningPhotos] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [noteModal, setNoteModal] = useState<{
     open: boolean;
@@ -577,6 +724,38 @@ export function NotesTab({
     }
     return shopping.filter((s) => s.storeName?.trim() === effectiveStoreFilter);
   }, [shopping, effectiveStoreFilter]);
+
+  const photoUsage = useMemo(() => computeShoppingPhotoUsage(shopping), [shopping]);
+
+  const handleCleanupBoughtPhotos = async () => {
+    const targets = shopping.filter((s) => s.isBought && s.imageDataUrl);
+    if (targets.length === 0) return;
+
+    const ok = await confirm({
+      title: `清理 ${targets.length} 張已購買商品照片？`,
+      description: `將移除已打勾購買項目的參考圖片（釋放約 ${formatStorageBytes(photoUsage.boughtBytes)}），商品文字、店家與金額紀錄都會完整保留。`,
+      confirmLabel: '清理釋放空間',
+    });
+    if (!ok) return;
+
+    setCleaningPhotos(true);
+    try {
+      await batchUpdateShopping(
+        targets.map((t) => ({
+          id: t.id,
+          data: { imageDataUrl: undefined, imageSizeBytes: undefined },
+        }))
+      );
+      showToast({
+        message: `已清理 ${targets.length} 張照片，釋放 ${formatStorageBytes(photoUsage.boughtBytes)}`,
+        tone: 'success',
+      });
+    } catch {
+      showToast({ message: '清理照片失敗，請稍後再試', tone: 'error' });
+    } finally {
+      setCleaningPhotos(false);
+    }
+  };
 
   const handleCopyCode = async (id: string, code: string) => {
     try {
@@ -1256,6 +1435,70 @@ export function NotesTab({
               )}
             </section>
 
+            {/* Compact Photo Storage Quota Monitor */}
+            {photoUsage.photoCount > 0 && (
+              <section
+                className={`rounded-2xl p-3.5 border shadow-sm space-y-2 ${
+                  photoUsage.status === 'full' || photoUsage.status === 'danger'
+                    ? 'bg-terracotta/10 border-terracotta/40'
+                    : photoUsage.status === 'warn'
+                      ? 'bg-amber-50/80 border-amber-300/70'
+                      : 'bg-white border-sea-foam/60'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="font-semibold text-rock-dark inline-flex items-center gap-1.5">
+                    <Database className="w-3.5 h-3.5 text-net-blue shrink-0" />
+                    商品照片空間：{formatStorageBytes(photoUsage.totalBytes)} / 50 MB
+                  </span>
+                  <span
+                    className={`text-[10px] font-bold px-2 py-0.5 rounded-full tabular-nums ${
+                      photoUsage.status === 'full' || photoUsage.status === 'danger'
+                        ? 'bg-terracotta/20 text-terracotta-ink'
+                        : photoUsage.status === 'warn'
+                          ? 'bg-amber-200/70 text-amber-900'
+                          : 'bg-sea-foam/80 text-net-blue'
+                    }`}
+                  >
+                    {photoUsage.photoCount} 張 · 免費額度 {photoUsage.freeTierPct}%
+                  </span>
+                </div>
+                <div className="h-1.5 w-full rounded-full bg-sea-foam/80 overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all duration-300 ${
+                      photoUsage.status === 'full' || photoUsage.status === 'danger'
+                        ? 'bg-terracotta'
+                        : photoUsage.status === 'warn'
+                          ? 'bg-amber-500'
+                          : 'bg-sea-blue'
+                    }`}
+                    style={{ width: `${Math.max(photoUsage.budgetPct, 2)}%` }}
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <span className="text-sand-ink">
+                    {photoUsage.status === 'full'
+                      ? '已達 App 50 MB 安全上限，請先清理舊照片'
+                      : photoUsage.status === 'danger'
+                        ? '接近 App 安全上限（50 MB），建議清理已購買照片'
+                        : '單張上限 95 KB，App 內建 50 MB 安全護欄（僅佔免費 1 GB 的 5%）'}
+                  </span>
+                  {photoUsage.boughtPhotoCount > 0 && (
+                    <button
+                      type="button"
+                      disabled={cleaningPhotos}
+                      onClick={() => void handleCleanupBoughtPhotos()}
+                      className="shrink-0 px-2.5 py-1 rounded-lg bg-sea-foam/80 text-net-blue font-semibold hover:bg-sea-foam transition disabled:opacity-50"
+                    >
+                      {cleaningPhotos
+                        ? '清理中...'
+                        : `清已買照片 (${photoUsage.boughtPhotoCount})`}
+                    </button>
+                  )}
+                </div>
+              </section>
+            )}
+
             {/* Shopping Items */}
             {displayedShopping.length === 0 ? (
               <div className="bg-white rounded-3xl p-8 text-center shadow-card border border-sea-foam/60">
@@ -1292,6 +1535,26 @@ export function NotesTab({
                         >
                           {item.isBought && <Check className="w-3.5 h-3.5" strokeWidth={3} />}
                         </button>
+
+                        {item.imageDataUrl && (
+                          <button
+                            type="button"
+                            onClick={() => setPhotoViewerItem(item)}
+                            aria-label={`放大查看 ${item.itemName} 給店員看`}
+                            title="點擊放大給店員看"
+                            className="relative w-14 h-14 rounded-xl overflow-hidden border border-sea-foam/80 shrink-0 group shadow-sm"
+                          >
+                            <img
+                              src={item.imageDataUrl}
+                              alt={item.itemName}
+                              loading="lazy"
+                              className="w-full h-full object-cover"
+                            />
+                            <span className="absolute bottom-0.5 right-0.5 p-0.5 rounded bg-rock-dark/65 text-white">
+                              <Maximize2 className="w-2.5 h-2.5" />
+                            </span>
+                          </button>
+                        )}
 
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center gap-1.5 flex-wrap">
@@ -1538,6 +1801,61 @@ export function NotesTab({
         />
       )}
 
+      {/* Full-Screen "Show Staff" Shopping Photo Viewer */}
+      {photoViewerItem && photoViewerItem.imageDataUrl && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="放大商品照片給店員看"
+          className="fixed inset-0 z-[70] bg-rock-dark text-white flex flex-col justify-between p-6 pb-sheet-safe animate-fade-in"
+        >
+          <div className="flex items-center justify-between gap-2 shrink-0">
+            <span className="text-xs font-semibold tracking-wider text-sea-foam uppercase">
+              出示給日本店員查詢商品
+            </span>
+            <button
+              type="button"
+              onClick={() => setPhotoViewerItem(null)}
+              aria-label="關閉全螢幕照片"
+              className="p-2.5 rounded-full bg-white/10 text-white hover:bg-white/20 transition"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+
+          <div className="flex-1 flex flex-col items-center justify-center text-center px-2 py-4 min-h-0 gap-4">
+            <p lang="ja" className="text-xl sm:text-2xl font-bold font-jp text-sea-foam leading-snug">
+              すみません、これはありますか？
+            </p>
+            <img
+              src={photoViewerItem.imageDataUrl}
+              alt={photoViewerItem.itemName}
+              className="max-h-[48dvh] max-w-full rounded-2xl object-contain bg-white p-1.5 shadow-sheet"
+            />
+            <div className="space-y-1 max-w-md">
+              <p className="text-base sm:text-lg font-bold text-white leading-snug">
+                {photoViewerItem.itemName}
+              </p>
+              <p className="text-xs text-sea-foam/85">
+                {photoViewerItem.storeName ? `${photoViewerItem.storeName} · ` : ''}
+                數量 × {photoViewerItem.quantity}
+                {photoViewerItem.estimatedJpy > 0
+                  ? ` · 預估 ¥${photoViewerItem.estimatedJpy.toLocaleString()}`
+                  : ''}
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setPhotoViewerItem(null)}
+            className="w-full max-w-xs mx-auto py-3.5 rounded-2xl bg-white/15 text-white text-sm font-semibold hover:bg-white/25 transition shrink-0"
+          >
+            關閉畫面
+          </button>
+        </div>
+      )}
+
       {/* Shopping Add/Edit Modal */}
       {shoppingModal.open && (
         <ShoppingFormModal
@@ -1549,6 +1867,13 @@ export function NotesTab({
           }
           initial={shoppingModal.initial}
           draft={shoppingModal.draft}
+          otherPhotosBytes={
+            photoUsage.totalBytes -
+            (shoppingModal.initial?.imageDataUrl
+              ? shoppingModal.initial.imageSizeBytes ??
+                estimateDataUrlBytes(shoppingModal.initial.imageDataUrl)
+              : 0)
+          }
           onClose={() => setShoppingModal({ open: false })}
           onSave={async (data) => {
             try {
