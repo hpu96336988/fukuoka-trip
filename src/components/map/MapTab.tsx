@@ -487,7 +487,11 @@ export function MapTab() {
       (err) => {
         // Only disable sharing on explicit permission denial; ignore transient indoor/subway GPS timeouts
         if (err.code === err.PERMISSION_DENIED) {
-          showToast({ message: '無法讀取即時定位，請檢查瀏覽器定位權限', tone: 'error' });
+          showToast({
+            message: '無法讀取即時定位：請確認手機已允許 CoTrip／瀏覽器存取「位置」權限',
+            tone: 'error',
+            durationMs: 4200,
+          });
           setIsLiveSharing(false);
           if (myLocationRef.current) {
             void updateMyLocation({
@@ -551,9 +555,13 @@ export function MapTab() {
           setIsCheckingIn(false);
         }
       },
-      () => {
+      (err) => {
         setIsCheckingIn(false);
-        showToast({ message: '無法取得目前位置，請確認定位權限', tone: 'error' });
+        const msg =
+          err.code === err.PERMISSION_DENIED
+            ? '無法取得位置：請確認手機已允許 CoTrip／瀏覽器存取「位置」權限'
+            : '定位逾時或室內 GPS 訊號微弱，請稍後再試或移至窗邊';
+        showToast({ message: msg, tone: 'error', durationMs: 4200 });
       },
       { enableHighAccuracy: true, timeout: 10000 }
     );
@@ -862,8 +870,12 @@ export function MapTab() {
           ts: Date.now(),
         });
       },
-      () => {
-        showToast({ message: '無法取得目前位置，請確認瀏覽器定位權限', tone: 'error' });
+      (err) => {
+        const msg =
+          err.code === err.PERMISSION_DENIED
+            ? '無法取得目前位置：請確認手機已允許 CoTrip／瀏覽器存取「位置」權限'
+            : '定位逾時或室內 GPS 訊號微弱，請稍後再試';
+        showToast({ message: msg, tone: 'error', durationMs: 4000 });
       },
       { enableHighAccuracy: true, timeout: 8000 }
     );
